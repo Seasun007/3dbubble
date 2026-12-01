@@ -9,7 +9,7 @@ namespace SimpleFramework
     }
 
     /// <summary>
-    /// 轻量纯 C# 对象引用池（兼容原 MemoryPool 用法，零 GC 复用短生命周期对象）。
+    /// 轻量纯 C# 对象引用池（零 GC 复用短生命周期对象）。
     /// </summary>
     public static class ReferencePool
     {

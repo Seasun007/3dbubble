@@ -1,4 +1,4 @@
-﻿#if UNITY_WEBGL && WEIXINMINIGAME
+#if UNITY_WEBGL && WEIXINMINIGAME
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -29,6 +29,7 @@ public static class WechatFileSystemCreater
 /// 微信小游戏文件系统
 /// 参考：https://wechat-miniprogram.github.io/minigame-unity-webgl-transform/Design/UsingAssetBundle.html
 /// </summary>
+[UnityEngine.Scripting.Preserve]
 internal class WechatFileSystem : IFileSystem
 {
     private class WebRemoteServices : IRemoteServices

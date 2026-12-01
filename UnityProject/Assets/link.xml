@@ -1,0 +1,15 @@
+<linker>
+    <!-- 仅精准保护通过字符串反射实例化的 YooAsset 小游戏/移动端文件系统，其余代码全部交由 High 级别 IL2CPP 裁剪 -->
+    <assembly fullname="YooAsset" ignoreIfMissing="1">
+        <type fullname="YooAsset.DefaultBuildinFileSystem" preserve="all" />
+        <type fullname="YooAsset.DefaultCacheFileSystem" preserve="all" />
+        <type fullname="YooAsset.DefaultEditorFileSystem" preserve="all" />
+        <type fullname="YooAsset.DefaultWebServerFileSystem" preserve="all" />
+        <type fullname="YooAsset.DefaultWebRemoteFileSystem" preserve="all" />
+    </assembly>
+    <assembly fullname="YooAsset.MiniGame" ignoreIfMissing="1">
+        <type fullname="WechatFileSystem" preserve="all" />
+        <type fullname="TiktokFileSystem" preserve="all" />
+        <type fullname="GooglePlayFileSystem" preserve="all" />
+    </assembly>
+</linker>

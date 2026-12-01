@@ -9,18 +9,21 @@ namespace SimpleFramework
         public const string EditorPlayModePrefKey = "SimpleFramework.EditorPlayMode";
 
         [Header("基础运行设置")]
-        [Tooltip("目标帧率（小游戏常用 60）")]
+        [Tooltip("目标帧率（小游戏与移动端推荐 60）")]
         public int TargetFrameRate = 60;
 
         [Tooltip("是否在正式环境输出普通日志")]
-        public bool EnableDebugLog = true;
+        public bool EnableDebugLog = false;
 
         [Header("YooAsset 资源配置")]
         [Tooltip("默认资源包名称")]
         public string DefaultPackageName = "DefaultPackage";
 
-        [Tooltip("真机打包运行模式（小游戏发布通常选 WebPlayMode，单机整包选 OfflinePlayMode）")]
-        public EPlayMode RuntimePlayMode = EPlayMode.WebPlayMode;
+        [Tooltip("WebGL / 微信 / 抖音小游戏真机运行模式（默认 WebPlayMode）")]
+        public EPlayMode WebGLPlayMode = EPlayMode.WebPlayMode;
+
+        [Tooltip("Android APK / iOS / PC 真机运行模式（整包单机选 OfflinePlayMode，CDN 热更选 HostPlayMode）")]
+        public EPlayMode MobilePlayMode = EPlayMode.OfflinePlayMode;
 
         [Tooltip("主 CDN 资源远端地址（例如 https://cdn.xxx.com/minigame/v1.0/webgl）")]
         public string HostServerURL = "http://127.0.0.1:8080";
@@ -28,11 +31,11 @@ namespace SimpleFramework
         [Tooltip("备用 CDN 资源远端地址")]
         public string FallbackHostServerURL = "http://127.0.0.1:8080";
 
-        [Tooltip("啟動阶段需要自动预加载的 YooAsset Tag（留空则跳过预加载）")]
-        public string PreloadTag = "PRELOAD";
+        [Tooltip("启动阶段需要自动预加载的 YooAsset Tag（留空则零等待直进首屏，按需边玩边下最快）")]
+        public string PreloadTag = "";
 
-        [Tooltip("引用计数归零时是否自动卸载 AssetBundle")]
-        public bool AutoUnloadBundleWhenUnused = false;
+        [Tooltip("引用计数归零时是否自动卸载 AssetBundle（开启可显著降低小游戏与低端机内存峰值）")]
+        public bool AutoUnloadBundleWhenUnused = true;
 
         [Tooltip("YooAsset 异步操作每帧最大时间切片（毫秒）")]
         public long OperationMaxTimeSliceMs = 30;
@@ -44,15 +47,17 @@ namespace SimpleFramework
         public int FailedTryAgain = 3;
 
         /// <summary>
-        /// 获取当前实际生效的 PlayMode（Editor 下优先读取顶部工具栏选择的模式）。
+        /// 自动按当前编译目标平台返回生效的 PlayMode（无需在打小游戏包与打 APK/iOS 包之间手动来回改配置）。
         /// </summary>
         public EPlayMode GetEffectivePlayMode()
         {
 #if UNITY_EDITOR
             int savedMode = UnityEditor.EditorPrefs.GetInt(EditorPlayModePrefKey, (int)EPlayMode.EditorSimulateMode);
             return (EPlayMode)savedMode;
+#elif UNITY_WEBGL
+            return WebGLPlayMode;
 #else
-            return RuntimePlayMode;
+            return MobilePlayMode;
 #endif
         }
     }

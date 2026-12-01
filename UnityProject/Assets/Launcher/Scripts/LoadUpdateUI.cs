@@ -57,7 +57,6 @@ namespace Launcher
             Font builtinFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
             if (builtinFont == null) builtinFont = Resources.GetBuiltinResource<Font>("Arial.ttf");
 
-            // 标题
             var titleGo = new GameObject("Title", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
             titleGo.transform.SetParent(root.transform, false);
             var titleRt = titleGo.GetComponent<RectTransform>();
@@ -72,7 +71,6 @@ namespace Launcher
             titleText.color = Color.white;
             titleText.text = Application.productName;
 
-            // 进度条 Slider (m_sliderPro)
             var sliderGo = new GameObject("m_sliderPro", typeof(RectTransform), typeof(Slider));
             sliderGo.transform.SetParent(root.transform, false);
             var sliderRt = sliderGo.GetComponent<RectTransform>();
@@ -114,7 +112,6 @@ namespace Launcher
             slider.maxValue = 1f;
             slider.value = 0f;
 
-            // 提示文本 (m_textTips)
             var tipsGo = new GameObject("m_textTips", typeof(RectTransform), typeof(CanvasRenderer), typeof(Text));
             tipsGo.transform.SetParent(root.transform, false);
             var tipsRt = tipsGo.GetComponent<RectTransform>();

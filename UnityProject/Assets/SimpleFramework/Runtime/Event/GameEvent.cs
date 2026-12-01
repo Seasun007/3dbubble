@@ -44,9 +44,6 @@ namespace SimpleFramework
         private static readonly Dictionary<string, int> _stringHashCache = new Dictionary<string, int>(128, StringComparer.Ordinal);
         private static int _nextStringId = -1_000_000;
 
-        /// <summary>
-        /// 将字符串事件名映射为稳定无碰撞的内部整型 ID（会话内缓存，零后续开销）。
-        /// </summary>
         public static int StringToHash(string eventName)
         {
             if (string.IsNullOrEmpty(eventName)) return 0;
@@ -218,9 +215,6 @@ namespace SimpleFramework
         }
     }
 
-    /// <summary>
-    /// 事件托管组：绑定在 UIWindow / UIWidget 上，界面关闭时一键注销该组内所有监听，杜绝事件泄漏。
-    /// </summary>
     public sealed class EventGroup
     {
         private readonly List<Action> _unbindActions = new List<Action>(8);

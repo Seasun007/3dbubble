@@ -1,4 +1,4 @@
-﻿#if UNITY_ANDROID && GOOGLE_PLAY
+#if UNITY_ANDROID && GOOGLE_PLAY
 using System.Collections.Generic;
 using UnityEngine;
 using YooAsset;
@@ -18,6 +18,7 @@ public static class GooglePlayFileSystemCreater
 /// <summary>
 /// 兼容谷歌Play Asset Delivery的文件系统
 /// </summary>
+[UnityEngine.Scripting.Preserve]
 internal class GooglePlayFileSystem : DefaultBuildinFileSystem
 {
     public GooglePlayFileSystem()

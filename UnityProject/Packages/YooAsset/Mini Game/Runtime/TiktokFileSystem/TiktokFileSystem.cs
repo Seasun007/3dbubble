@@ -1,4 +1,4 @@
-﻿#if UNITY_WEBGL && DOUYINMINIGAME
+#if UNITY_WEBGL && DOUYINMINIGAME
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -29,6 +29,7 @@ public static class TiktokFileSystemCreater
 /// 抖音小游戏文件系统
 /// 参考：https://developer.open-douyin.com/docs/resource/zh-CN/mini-game/develop/guide/know
 /// </summary>
+[UnityEngine.Scripting.Preserve]
 internal class TiktokFileSystem : IFileSystem
 {
     private class WebRemoteServices : IRemoteServices

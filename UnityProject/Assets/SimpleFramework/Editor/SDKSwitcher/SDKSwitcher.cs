@@ -57,7 +57,7 @@ namespace SimpleFramework.Editor
             Debug.Log("<b><color=#2ECC71>[SDKSwitcher] 已切换至【抖音小游戏】环境 (UNITY_DOUYIN;DOUYINMINIGAME)</color></b>");
         }
 
-        [MenuItem("SimpleFramework/SDK 切换/切换到【纯净开发模式】(推荐日常开发)", priority = 12)]
+        [MenuItem("SimpleFramework/SDK 切换/切换到【纯净 / 原生移动端(APK & iOS)】模式", priority = 12)]
         public static void SwitchToCleanEditorMode()
         {
             EnsureStorageDirectory();
@@ -66,7 +66,7 @@ namespace SimpleFramework.Editor
 
             ApplyPlatformMacros(System.Array.Empty<string>());
             AssetDatabase.Refresh();
-            Debug.Log("<b><color=#3498DB>[SDKSwitcher] 已切换至【纯净开发模式】：双端 SDK 已归档至 SDK_Storage，日常编译零负担！</color></b>");
+            Debug.Log("<b><color=#3498DB>[SDKSwitcher] 已切换至【纯净 / 原生移动端(APK & iOS)】模式：小游戏 SDK 已移出至 SDK_Storage。</color></b>");
         }
 
         private static void ApplyPlatformMacros(string[] activeMacros)
