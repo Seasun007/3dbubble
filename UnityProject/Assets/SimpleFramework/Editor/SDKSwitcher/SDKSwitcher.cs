@@ -52,6 +52,8 @@ namespace SimpleFramework.Editor
                 Debug.LogWarning($"[SDKSwitcher] 未在 {StorageRoot}/{DouyinAssetRelPath} 或 Assets 中找到抖音 SDK 目录，仅更新宏定义。");
             }
 
+            // 切离微信环境时重置 WebGL 模板为默认，避免残留 WXTemplate2022 报错
+            PlayerSettings.WebGL.template = "APPLICATION:Default";
             ApplyPlatformMacros(DouyinMacros);
             AssetDatabase.Refresh();
             Debug.Log("<b><color=#2ECC71>[SDKSwitcher] 已切换至【抖音小游戏】环境 (UNITY_DOUYIN;DOUYINMINIGAME)</color></b>");
@@ -64,6 +66,7 @@ namespace SimpleFramework.Editor
             MoveOutToStorage(WeChatAssetRelPath);
             MoveOutToStorage(DouyinAssetRelPath);
 
+            PlayerSettings.WebGL.template = "APPLICATION:Default";
             ApplyPlatformMacros(System.Array.Empty<string>());
             AssetDatabase.Refresh();
             Debug.Log("<b><color=#3498DB>[SDKSwitcher] 已切换至【纯净 / 原生移动端(APK & iOS)】模式：小游戏 SDK 已移出至 SDK_Storage。</color></b>");

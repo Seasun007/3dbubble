@@ -12,7 +12,7 @@ namespace SimpleFramework.Editor
     /// </summary>
     public sealed class BuildStripOptimizer : IPreprocessShaders
     {
-        private const string AppliedPrefKey = "SimpleFramework.BuildStripApplied.v1";
+        private const string AppliedPrefKey = "SimpleFramework.BuildStripApplied.v2";
 
         public int callbackOrder => 0;
 
@@ -36,10 +36,15 @@ namespace SimpleFramework.Editor
         [MenuItem("SimpleFramework/包体与裁剪优化/一键应用最小包体与极速启动配置 (WebGL + APK + iOS)", priority = 40)]
         public static void ApplyAllPlatformOptimizations()
         {
+            // 0. 颜色空间设为 Gamma（兼容微信/抖音 WebGL 1.0+2.0 双端转换器，避免 Incompatible color space 报错，且移动端 UI 性能更优）
+            PlayerSettings.colorSpace = ColorSpace.Gamma;
+
             // 1. 引擎底层 C++ 模块裁剪与网格通道瘦身
             PlayerSettings.stripEngineCode = true;
             PlayerSettings.stripUnusedMeshComponents = true;
             PlayerSettings.bakeCollisionMeshes = false;
+            PlayerSettings.SetStackTraceLogType(LogType.Log, StackTraceLogType.None);
+            PlayerSettings.SetStackTraceLogType(LogType.Warning, StackTraceLogType.None);
 
             // 2. 关闭 Unity 默认启动 Logo 闪屏等待（首屏直达，省去约 2 秒空等）
             PlayerSettings.SplashScreen.show = false;

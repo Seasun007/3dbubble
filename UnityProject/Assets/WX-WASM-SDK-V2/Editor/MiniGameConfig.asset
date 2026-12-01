@@ -13,14 +13,14 @@ MonoBehaviour:
   m_Name: MiniGameConfig
   m_EditorClassIdentifier: 
   ProjectConf:
-    projectName: Tripharvest
-    Appid: wxf86a44be87412756
-    CDN: https://7873-xstd-6gl818ei5a113fda-1375806158.tcb.qcloud.la/minigame/Tripharvest/vision2_6/webgl
+    projectName: SimpleFramework
+    Appid: 
+    CDN: 
     assetLoadType: 0
     compressDataPackage: 1
     VideoUrl: 
-    relativeDST: E:/Bulid/Tripharvest
-    DST: E:/Bulid/Tripharvest
+    relativeDST: ../../Builds/WeChatMiniGame
+    DST: E:\WorkSpace\simpleframework\UnityProject\../../Builds/WeChatMiniGame
     StreamCDN: 
     bundleHashLength: 32
     bundlePathIdentifier: StreamingAssets;
@@ -30,7 +30,7 @@ MonoBehaviour:
     HideAfterCallMain: 1
     preloadFiles: 
     Orientation: 0
-    bgImageSrc: Assets/AssetRaw/UIRaw/Raw/dl_bj.jpg
+    bgImageSrc: Assets/WX-WASM-SDK-V2/Runtime/wechat-default/images/background.jpg
     dataFileSubPrefix: 
     maxStorage: 200
     defaultReleaseSize: 31457280
@@ -52,11 +52,11 @@ MonoBehaviour:
     AutoProfile: 0
     ScriptOnly: 0
     Il2CppOptimizeSize: 1
-    profilingFuncs: 1
+    profilingFuncs: 0
     Webgl2: 0
-    fbslim: 0
+    fbslim: 1
     DeleteStreamingAssets: 1
-    ProfilingMemory: 1
+    ProfilingMemory: 0
     CleanBuild: 0
     CustomNodePath: 
     autoAdaptScreen: 0
