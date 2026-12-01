@@ -45,7 +45,9 @@ UnityProject/
 1. 用 Unity `2022.3.62f3c1` 打开 `UnityProject`（首次导入会自动生成 `main.unity`、`FrameworkSettings.asset`、`SDKConfigAsset.asset` 与示例预制体；也可手动点击顶部菜单 **`SimpleFramework -> 初始化或修复默认工程配置与主场景`**）。
 2. 日常开发保持在 **`SimpleFramework -> SDK 切换 -> 切换到【纯净开发模式】`**，以及 **`SimpleFramework -> 资源运行模式 (Editor) -> 1. 编辑器模拟模式`**。
 3. 点击菜单 **`SimpleFramework -> 快捷运行 -> 从启动场景运行 (Ctrl+Shift+P)`** 即可直接进入游戏。
-4. 打包微信或抖音小游戏前，在 **`SimpleFramework -> SDK 切换`** 中切到对应平台环境，并在 `Assets/Resources/SDKConfigAsset.asset` 中选择目标 `CurrentGameType` 即可。
+4. 打包资源与发布：
+   - 快捷键 **`F8`**（或 **`SimpleFramework -> 资源打包 -> 一键打包当前平台 AB 资源`**）一键构建当前平台 AssetBundle。
+   - 打开 **`SimpleFramework -> 资源打包 -> 打开一键资源打包与出包面板`**，可一键切换【小游戏远端 CDN 预设】/【APK & iOS 单机整包预设】/【APK & iOS 热更首包预设】，并支持 **打包 AB + 同步 CDN 配置 + 导出微信小游戏 / 构建 APK** 全自动流水线。
 
 ---
 

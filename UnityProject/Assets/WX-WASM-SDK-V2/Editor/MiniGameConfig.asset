@@ -15,12 +15,12 @@ MonoBehaviour:
   ProjectConf:
     projectName: SimpleFramework
     Appid: 
-    CDN: 
+    CDN: https://your-cdn-domain.com/minigame/demo/v1_0/webgl
     assetLoadType: 0
     compressDataPackage: 1
     VideoUrl: 
-    relativeDST: ../../Builds/WeChatMiniGame
-    DST: E:\WorkSpace\simpleframework\UnityProject\../../Builds/WeChatMiniGame
+    relativeDST: E:/WorkSpace/simpleframework/Builds/WeChatMiniGame
+    DST: E:/WorkSpace/simpleframework/Builds/WeChatMiniGame
     StreamCDN: 
     bundleHashLength: 32
     bundlePathIdentifier: StreamingAssets;

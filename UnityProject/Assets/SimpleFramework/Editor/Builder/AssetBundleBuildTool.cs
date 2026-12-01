@@ -1,0 +1,488 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+using YooAsset;
+using YooAsset.Editor;
+using BuildResult = YooAsset.Editor.BuildResult;
+
+namespace SimpleFramework.Editor
+{
+    [Serializable]
+    public sealed class AssetBundleBuildConfig
+    {
+        public string PackageName = "DefaultPackage";
+        public BuildTarget BuildTarget = BuildTarget.WebGL;
+        public EBuildPipeline BuildPipeline = EBuildPipeline.ScriptableBuildPipeline;
+        public ECompressOption CompressOption = ECompressOption.LZ4;
+        public EFileNameStyle FileNameStyle = EFileNameStyle.HashName;
+        public EBuildinFileCopyOption BuildinFileCopyOption = EBuildinFileCopyOption.None;
+        public string BuildinFileCopyTags = "PRELOAD";
+
+        public string PackageVersion = "v1_0";
+        public string OutputRoot = "Bundles";
+
+        // 体积与构建速度核心开关
+        public bool DisableWriteTypeTree = true;
+        public bool ReplaceAssetPathWithAddress = true;
+        public bool StripUnityVersion = true;
+        public bool EnableSharePackRule = true;
+        public bool UseAssetDependencyDB = true;
+        public bool ClearBuildCache = false;
+        public bool VerifyBuildingResult = true;
+        public bool CleanStreamingAssetsWhenCopyNone = true;
+
+        // CDN 与出包联动
+        public string CdnBaseUrl = "https://your-cdn-domain.com/minigame/demo";
+        public string WeChatExportPath = "";
+        public string PlayerOutputPath = "";
+
+        public string GetFinalCdnUrl()
+        {
+            string baseClean = (CdnBaseUrl ?? string.Empty).Trim().TrimEnd('/');
+            if (string.IsNullOrEmpty(baseClean)) return string.Empty;
+            string platformFolder = BuildTarget.ToString().ToLowerInvariant();
+            return $"{baseClean}/{PackageVersion}/{platformFolder}";
+        }
+
+        public static string GenerateTimestampVersion()
+        {
+            return DateTime.Now.ToString("yyyyMMdd_HHmm");
+        }
+    }
+
+    /// <summary>
+    /// SimpleFramework 一键资源打包核心工具（支持菜单快捷键 F8、可视化窗口驱动、微信/APK/iOS 联动导出与命令行 CLI 打包）。
+    /// </summary>
+    public static class AssetBundleBuildTool
+    {
+        private const string PrefKeyJson = "SimpleFramework.ABBuildConfig.Json";
+
+        public sealed class SummaryInfo
+        {
+            public bool Success;
+            public string OutputDirectory;
+            public int BundleCount;
+            public long TotalBytes;
+            public string ErrorMessage;
+        }
+
+        [MenuItem("SimpleFramework/资源打包/一键打包当前平台 AB 资源 _F8", priority = 16)]
+        public static void QuickBuildCurrentPlatformAB()
+        {
+            var cfg = LoadSavedConfig();
+            cfg.BuildTarget = EditorUserBuildSettings.activeBuildTarget;
+            var summary = BuildAssetBundles(cfg);
+            if (summary.Success)
+            {
+                double sizeMb = summary.TotalBytes / (1024.0 * 1024.0);
+                Debug.Log($"<b><color=#2ECC71>[AssetBundleBuildTool] 一键打包成功！平台: {cfg.BuildTarget} | 包数: {summary.BundleCount} | 总体积: {sizeMb:F2} MB\n输出目录: {summary.OutputDirectory}</color></b>");
+            }
+        }
+
+        [MenuItem("SimpleFramework/资源打包/打开 AB 输出根目录 (Bundles)", priority = 17)]
+        public static void OpenBundlesFolder()
+        {
+            var cfg = LoadSavedConfig();
+            string absRoot = ResolveOutputRoot(cfg.OutputRoot);
+            if (!Directory.Exists(absRoot))
+            {
+                Directory.CreateDirectory(absRoot);
+            }
+            EditorUtility.RevealInFinder(absRoot);
+        }
+
+        #region 配置读写
+
+        public static AssetBundleBuildConfig LoadSavedConfig()
+        {
+            string json = EditorPrefs.GetString(PrefKeyJson, string.Empty);
+            AssetBundleBuildConfig cfg = null;
+            if (!string.IsNullOrEmpty(json))
+            {
+                try
+                {
+                    cfg = JsonUtility.FromJson<AssetBundleBuildConfig>(json);
+                }
+                catch
+                {
+                    cfg = null;
+                }
+            }
+
+            if (cfg == null)
+            {
+                cfg = new AssetBundleBuildConfig
+                {
+                    BuildTarget = EditorUserBuildSettings.activeBuildTarget
+                };
+            }
+
+            if (string.IsNullOrEmpty(cfg.WeChatExportPath))
+            {
+                cfg.WeChatExportPath = Path.GetFullPath(Path.Combine(Application.dataPath, "../../Builds/WeChatMiniGame")).Replace('\\', '/');
+            }
+
+            return cfg;
+        }
+
+        public static void SaveConfig(AssetBundleBuildConfig cfg)
+        {
+            if (cfg == null) return;
+            EditorPrefs.SetString(PrefKeyJson, JsonUtility.ToJson(cfg));
+        }
+
+        #endregion
+
+        #region 核心构建逻辑
+
+        public static SummaryInfo BuildAssetBundles(AssetBundleBuildConfig cfg)
+        {
+            var summary = new SummaryInfo();
+            if (cfg == null)
+            {
+                summary.ErrorMessage = "构建配置为空";
+                return summary;
+            }
+
+            // 1. 确保 DefaultPackage 收集器已初始化并修复可能失效的路径
+            ProjectBootstrapInitializer.EnsureDefaultYooCollectorPackage();
+            AssetBundleCollectorSettingData.FixFile();
+            AssetBundleCollectorSettingData.SaveFile();
+
+            if (string.IsNullOrWhiteSpace(cfg.PackageName)) cfg.PackageName = "DefaultPackage";
+            if (string.IsNullOrWhiteSpace(cfg.PackageVersion)) cfg.PackageVersion = AssetBundleBuildConfig.GenerateTimestampVersion();
+
+            // 2. 当选择 None 不拷贝到 StreamingAssets 时（例如微信/抖音小游戏 CDN 模式），自动清空历史残留以保证首包 data.br 最小
+            string streamingRoot = AssetBundleBuilderHelper.GetStreamingAssetsRoot();
+            if (cfg.BuildinFileCopyOption == EBuildinFileCopyOption.None && cfg.CleanStreamingAssetsWhenCopyNone)
+            {
+                CleanStreamingAssetsYooFolder(streamingRoot, cfg.PackageName);
+            }
+
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+
+            // 3. 组装 YooAsset 构建管线参数
+            string outputRoot = ResolveOutputRoot(cfg.OutputRoot);
+            IBuildPipeline pipeline;
+            BuildParameters buildParameters;
+
+            if (cfg.BuildPipeline == EBuildPipeline.BuiltinBuildPipeline)
+            {
+                var bp = new BuiltinBuildParameters
+                {
+                    CompressOption = cfg.CompressOption
+                };
+                pipeline = new BuiltinBuildPipeline();
+                buildParameters = bp;
+            }
+            else
+            {
+                var sbp = new ScriptableBuildParameters
+                {
+                    CompressOption = cfg.CompressOption,
+                    DisableWriteTypeTree = cfg.DisableWriteTypeTree,
+                    ReplaceAssetPathWithAddress = cfg.ReplaceAssetPathWithAddress,
+                    StripUnityVersion = cfg.StripUnityVersion,
+                    WriteLinkXML = true,
+                    BuiltinShadersBundleName = GetBuiltinShaderBundleName(cfg.PackageName)
+                };
+                pipeline = new ScriptableBuildPipeline();
+                buildParameters = sbp;
+            }
+
+            buildParameters.BuildOutputRoot = outputRoot;
+            buildParameters.BuildinFileRoot = streamingRoot;
+            buildParameters.BuildPipeline = cfg.BuildPipeline.ToString();
+            buildParameters.BuildBundleType = (int)EBuildBundleType.AssetBundle;
+            buildParameters.BuildTarget = cfg.BuildTarget;
+            buildParameters.PackageName = cfg.PackageName;
+            buildParameters.PackageVersion = cfg.PackageVersion;
+            buildParameters.EnableSharePackRule = cfg.EnableSharePackRule;
+            buildParameters.SingleReferencedPackAlone = false; // 单独被引用的共享资源直接合入引用包，减少小文件请求数！
+            buildParameters.VerifyBuildingResult = cfg.VerifyBuildingResult;
+            buildParameters.FileNameStyle = cfg.FileNameStyle;
+            buildParameters.BuildinFileCopyOption = cfg.BuildinFileCopyOption;
+            buildParameters.BuildinFileCopyParams = cfg.BuildinFileCopyTags ?? string.Empty;
+            buildParameters.ClearBuildCacheFiles = cfg.ClearBuildCache;
+            buildParameters.UseAssetDependencyDB = cfg.UseAssetDependencyDB;
+
+            Debug.Log($"[AssetBundleBuildTool] 开始构建 AB -> Target: {cfg.BuildTarget}, Version: {cfg.PackageVersion}, Pipeline: {cfg.BuildPipeline}, CopyOption: {cfg.BuildinFileCopyOption}");
+
+            BuildResult result = pipeline.Run(buildParameters, true);
+            if (!result.Success)
+            {
+                summary.Success = false;
+                summary.ErrorMessage = result.ErrorInfo;
+                Debug.LogError($"[AssetBundleBuildTool] 构建失败: {result.ErrorInfo}");
+                return summary;
+            }
+
+            AssetDatabase.Refresh();
+
+            summary.Success = true;
+            summary.OutputDirectory = result.OutputPackageDirectory;
+            if (Directory.Exists(result.OutputPackageDirectory))
+            {
+                var files = Directory.GetFiles(result.OutputPackageDirectory, "*", SearchOption.TopDirectoryOnly)
+                    .Where(f => !f.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && !f.EndsWith(".report", StringComparison.OrdinalIgnoreCase))
+                    .ToArray();
+                summary.BundleCount = files.Count(f => f.EndsWith(".bundle", StringComparison.OrdinalIgnoreCase));
+                summary.TotalBytes = files.Sum(f => new FileInfo(f).Length);
+            }
+
+            return summary;
+        }
+
+        #endregion
+
+        #region CDN 配置自动同步与微信/Player 一键导出
+
+        /// <summary>
+        /// 将拼接好的最终 CDN 地址同步写入 FrameworkSettings.asset 以及（若存在）微信 MiniGameConfig.asset。
+        /// </summary>
+        public static void SyncCdnAndExportConfigs(AssetBundleBuildConfig cfg)
+        {
+            if (cfg == null) return;
+            string finalCdn = cfg.GetFinalCdnUrl();
+
+            // 1. 写入 FrameworkSettings.asset
+            var fwSettings = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
+            if (fwSettings != null && !string.IsNullOrEmpty(finalCdn))
+            {
+                fwSettings.HostServerURL = finalCdn;
+                fwSettings.FallbackHostServerURL = finalCdn;
+                EditorUtility.SetDirty(fwSettings);
+                Debug.Log($"[AssetBundleBuildTool] 已更新 FrameworkSettings.HostServerURL => {finalCdn}");
+            }
+
+            // 2. 若当前已切入微信环境，同步更新 MiniGameConfig.asset 中的 CDN 与导出目录
+            string[] wxGuids = AssetDatabase.FindAssets("MiniGameConfig t:ScriptableObject");
+            if (wxGuids.Length > 0)
+            {
+                string wxAssetPath = AssetDatabase.GUIDToAssetPath(wxGuids[0]);
+                var wxConfigObj = AssetDatabase.LoadAssetAtPath<ScriptableObject>(wxAssetPath);
+                if (wxConfigObj != null)
+                {
+                    using var so = new SerializedObject(wxConfigObj);
+                    if (!string.IsNullOrEmpty(finalCdn))
+                    {
+                        SetStringProperty(so, "ProjectConf.CDN", finalCdn);
+                    }
+
+                    if (!string.IsNullOrEmpty(cfg.WeChatExportPath))
+                    {
+                        string absExport = Path.GetFullPath(cfg.WeChatExportPath).Replace('\\', '/');
+                        SetStringProperty(so, "ProjectConf.DST", absExport);
+                        SetStringProperty(so, "ProjectConf.relativeDST", absExport);
+                    }
+
+                    so.ApplyModifiedPropertiesWithoutUndo();
+                    EditorUtility.SetDirty(wxConfigObj);
+                    Debug.Log($"[AssetBundleBuildTool] 已同步更新微信 MiniGameConfig ({wxAssetPath})");
+                }
+            }
+
+            AssetDatabase.SaveAssets();
+            AssetDatabase.Refresh();
+        }
+
+        public static bool IsWeChatConverterAvailable()
+        {
+            return FindEditorType("WeChatWASM.WXConvertCore") != null;
+        }
+
+        /// <summary>
+        /// 通过反射调用微信转换插件 WeChatWASM.WXConvertCore.DoExport(true)，保持编辑器程序集零硬耦合。
+        /// </summary>
+        public static bool TriggerWeChatExport(string exportDir)
+        {
+            if (!string.IsNullOrEmpty(exportDir) && !Directory.Exists(exportDir))
+            {
+                Directory.CreateDirectory(exportDir);
+            }
+
+            Type wxCoreType = FindEditorType("WeChatWASM.WXConvertCore");
+            if (wxCoreType == null)
+            {
+                Debug.LogError("[AssetBundleBuildTool] 未检测到微信转换插件 (WX-WASM-SDK-V2)，请先通过 [SimpleFramework -> SDK 切换 -> 切换到微信小游戏环境] 切入微信 SDK！");
+                return false;
+            }
+
+            MethodInfo doExport = wxCoreType.GetMethod("DoExport", BindingFlags.Public | BindingFlags.Static);
+            if (doExport == null)
+            {
+                Debug.LogError("[AssetBundleBuildTool] 未找到 WXConvertCore.DoExport 方法！");
+                return false;
+            }
+
+            object ret = doExport.Invoke(null, new object[] { true });
+            bool ok = ret != null && ret.ToString() == "SUCCEED";
+            if (ok)
+            {
+                Debug.Log($"<b><color=#2ECC71>[AssetBundleBuildTool] 微信小游戏导出成功！目录: {exportDir}</color></b>");
+            }
+            else
+            {
+                Debug.LogError($"[AssetBundleBuildTool] 微信小游戏导出未成功，状态码: {ret}");
+            }
+            return ok;
+        }
+
+        /// <summary>
+        /// 构建原生可执行包（Android APK / iOS Xcode 工程 / Windows Exe）。
+        /// </summary>
+        public static bool BuildNativePlayer(BuildTarget target, string outputLocationPath)
+        {
+            if (string.IsNullOrEmpty(outputLocationPath))
+            {
+                Debug.LogError("[AssetBundleBuildTool] Player 输出路径为空！");
+                return false;
+            }
+
+            string parentDir = Path.GetDirectoryName(outputLocationPath);
+            if (!string.IsNullOrEmpty(parentDir) && !Directory.Exists(parentDir))
+            {
+                Directory.CreateDirectory(parentDir);
+            }
+
+            BuildTargetGroup group = UnityEditor.BuildPipeline.GetBuildTargetGroup(target);
+            if (EditorUserBuildSettings.activeBuildTarget != target)
+            {
+                EditorUserBuildSettings.SwitchActiveBuildTarget(group, target);
+            }
+
+            string[] scenes = EditorBuildSettings.scenes.Where(s => s.enabled).Select(s => s.path).ToArray();
+            if (scenes.Length == 0)
+            {
+                scenes = new[] { "Assets/Scenes/main.unity" };
+            }
+
+            var options = new BuildPlayerOptions
+            {
+                scenes = scenes,
+                locationPathName = outputLocationPath,
+                targetGroup = group,
+                target = target,
+                options = BuildOptions.None
+            };
+
+            UnityEditor.Build.Reporting.BuildReport report = UnityEditor.BuildPipeline.BuildPlayer(options);
+            if (report.summary.result == UnityEditor.Build.Reporting.BuildResult.Succeeded)
+            {
+                double mb = report.summary.totalSize / (1024.0 * 1024.0);
+                Debug.Log($"<b><color=#2ECC71>[AssetBundleBuildTool] Player 构建成功 ({mb:F2} MB): {report.summary.outputPath}</color></b>");
+                return true;
+            }
+
+            Debug.LogError($"[AssetBundleBuildTool] Player 构建失败: {report.summary.result}");
+            return false;
+        }
+
+        #endregion
+
+        #region 命令行静默构建入口 (CI / Jenkins / 批处理调用)
+
+        /// <summary>
+        /// CLI 调用示例：
+        /// Unity.exe -batchmode -nographics -projectPath ... -executeMethod SimpleFramework.Editor.AssetBundleBuildTool.BuildFromCLI -platform WebGL -packageVersion v1_2 -copyOption None -quit
+        /// </summary>
+        public static void BuildFromCLI()
+        {
+            var cfg = LoadSavedConfig();
+
+            string platformArg = GetCmdArg("-platform");
+            if (!string.IsNullOrEmpty(platformArg) && Enum.TryParse(platformArg, true, out BuildTarget parsedTarget))
+            {
+                cfg.BuildTarget = parsedTarget;
+            }
+
+            string verArg = GetCmdArg("-packageVersion");
+            if (!string.IsNullOrEmpty(verArg)) cfg.PackageVersion = verArg;
+
+            string outArg = GetCmdArg("-outputRoot");
+            if (!string.IsNullOrEmpty(outArg)) cfg.OutputRoot = outArg;
+
+            string copyArg = GetCmdArg("-copyOption");
+            if (!string.IsNullOrEmpty(copyArg) && Enum.TryParse(copyArg, true, out EBuildinFileCopyOption parsedCopy))
+            {
+                cfg.BuildinFileCopyOption = parsedCopy;
+            }
+
+            var summary = BuildAssetBundles(cfg);
+            if (!summary.Success)
+            {
+                EditorApplication.Exit(1);
+            }
+        }
+
+        #endregion
+
+        #region 内部辅助方法
+
+        public static string ResolveOutputRoot(string rawRoot)
+        {
+            if (string.IsNullOrWhiteSpace(rawRoot)) rawRoot = "Bundles";
+            if (Path.IsPathRooted(rawRoot)) return rawRoot.Replace('\\', '/');
+            string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
+            return Path.GetFullPath(Path.Combine(projectRoot, rawRoot)).Replace('\\', '/');
+        }
+
+        private static void CleanStreamingAssetsYooFolder(string streamingRoot, string packageName)
+        {
+            string pkgStreamingDir = Path.Combine(streamingRoot, packageName);
+            if (Directory.Exists(pkgStreamingDir))
+            {
+                Directory.Delete(pkgStreamingDir, true);
+                string meta = pkgStreamingDir + ".meta";
+                if (File.Exists(meta)) File.Delete(meta);
+                Debug.Log($"[AssetBundleBuildTool] 已清空内置缓存目录以确保最小首包: {pkgStreamingDir}");
+            }
+        }
+
+        private static string GetBuiltinShaderBundleName(string packageName)
+        {
+            bool uniqueBundleName = AssetBundleCollectorSettingData.Setting.UniqueBundleName;
+            var packRuleResult = DefaultPackRule.CreateShadersPackRuleResult();
+            return packRuleResult.GetBundleName(packageName, uniqueBundleName);
+        }
+
+        private static void SetStringProperty(SerializedObject so, string path, string value)
+        {
+            var prop = so.FindProperty(path);
+            if (prop != null && prop.propertyType == SerializedPropertyType.String)
+            {
+                prop.stringValue = value;
+            }
+        }
+
+        private static Type FindEditorType(string fullTypeName)
+        {
+            foreach (Assembly asm in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                var t = asm.GetType(fullTypeName);
+                if (t != null) return t;
+            }
+            return null;
+        }
+
+        private static string GetCmdArg(string key)
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            for (int i = 0; i < args.Length - 1; i++)
+            {
+                if (string.Equals(args[i], key, StringComparison.OrdinalIgnoreCase))
+                {
+                    return args[i + 1];
+                }
+            }
+            return null;
+        }
+
+        #endregion
+    }
+}

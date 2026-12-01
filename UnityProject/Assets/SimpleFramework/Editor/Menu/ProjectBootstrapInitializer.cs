@@ -266,7 +266,7 @@ namespace SimpleFramework.Editor
             return null;
         }
 
-        private static void EnsureDefaultYooCollectorPackage()
+        internal static void EnsureDefaultYooCollectorPackage()
         {
             var setting = AssetBundleCollectorSettingData.Setting;
             if (setting == null) return;
