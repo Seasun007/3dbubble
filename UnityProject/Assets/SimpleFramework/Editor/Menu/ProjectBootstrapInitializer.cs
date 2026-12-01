@@ -93,10 +93,10 @@ namespace SimpleFramework.Editor
                 CreateLoadUpdatePrefab();
             }
 
-            // 5. 创建示例 DemoMainUI.prefab
+            // 5. 创建示例 DemoMainUI 与资源加载测试套件
             if (AssetDatabase.LoadAssetAtPath<GameObject>(DemoMainUIPrefabPath) == null)
             {
-                CreateDemoMainUIPrefab();
+                ResourceDemoSetup.GenerateOrResetDemoAssets(logMessage: false);
             }
 
             // 6. 创建并配置 main.unity 启动场景（含 UIRoot、Main Camera、EventSystem、GameEntry）

@@ -18,6 +18,7 @@ namespace GameLogic
         private RectTransform _rectContent;
         private Text _textTitle;
         private Text _textInfo;
+        private Button _btnOpenResDemo;
         private Button _btnTestAd;
         private Button _btnTestEvent;
 
@@ -26,9 +27,15 @@ namespace GameLogic
             _rectContent = FindChildComponent<RectTransform>("m_rectContent");
             _textTitle = FindChildComponent<Text>("m_rectContent/m_textTitle");
             _textInfo = FindChildComponent<Text>("m_rectContent/m_textInfo");
+            _btnOpenResDemo = FindChildComponent<Button>("m_rectContent/m_btnOpenResDemo");
             _btnTestAd = FindChildComponent<Button>("m_rectContent/m_btnTestAd");
             _btnTestEvent = FindChildComponent<Button>("m_rectContent/m_btnTestEvent");
 
+            if (_btnOpenResDemo != null)
+            {
+                _btnOpenResDemo.onClick.RemoveAllListeners();
+                _btnOpenResDemo.onClick.AddListener(OnClickOpenResDemoBtn);
+            }
             if (_btnTestAd != null)
             {
                 _btnTestAd.onClick.RemoveAllListeners();
@@ -65,6 +72,11 @@ namespace GameLogic
                 _textTitle.text = "SimpleFramework Ready";
             }
             RefreshInfo($"当前项目: {GameModule.CurrentGameType} | 资源模式: {GameModule.Resource.PlayMode}\n累计测试发奖次数: {_rewardCount}");
+        }
+
+        private void OnClickOpenResDemoBtn()
+        {
+            GameModule.UI.ShowUIAsync<ResourceDemoUI>();
         }
 
         private void OnClickTestAdBtn()
