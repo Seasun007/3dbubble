@@ -32,8 +32,8 @@ UnityProject/
     ├── Scenes/
     │   └── main.unity                # 唯一启动主场景
     ├── SimpleFramework/              # 极简核心框架（可直接整体拷贝复用至任意新工程）
-    │   ├── Runtime/                  # Core / Event / Pool / Timer / Save / Resource / Audio / UI / SDK / Analytics
-    │   └── Editor/                   # SDKSwitcher / UIScriptGenerator / DnSdkGenerator / EditorQuickMenu
+    │   ├── Runtime/                  # Core / Event / Pool / Timer / Save / Network / Resource / Audio / UI / SDK / Analytics
+    │   └── Editor/                   # SDKSwitcher / UIScriptGenerator / DnSdkGenerator / EditorQuickMenu / Builder
     ├── Launcher/                     # 首屏轻量 Loading UI 与阶段进度平滑映射
     └── GameScripts/                  # 游戏启动器 (GameEntry) 与业务代码 (GameApp)
 ```
@@ -76,4 +76,9 @@ var save = GameModule.Save.GetObject<MySaveData>("PlayerSave");
 GameModule.SDK.ShowVideoAdSafe(success => { if (success) GrantReward(); });
 GameModule.Analytics.LogLevelStart(1);
 GameModule.Analytics.LogLevelSuccess(1, durationSeconds: 18.5f, adCount: 0);
+
+// 6. 轻量 HTTP 请求、服务器时间校准与网络头像缓存（内置 LRU 释放与列表复用防串图）
+GameModule.Http.SetAvatar(imgAvatar, avatarUrl, defaultAvatarSprite);
+var resp = await GameModule.Http.PostJsonAsync<LoginReq, LoginResp>("https://api.xxx.com/login", req);
+long serverTime = GameModule.Http.ServerUnixTimeSeconds;
 ```

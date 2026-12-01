@@ -46,6 +46,13 @@ namespace SimpleFramework
         [Tooltip("下载失败重试次数")]
         public int FailedTryAgain = 3;
 
+        [Header("HTTP 与网络头像缓存设置")]
+        [Tooltip("HTTP 请求默认超时时间（秒）")]
+        public int HttpTimeoutSeconds = 10;
+
+        [Tooltip("网络头像最大内存缓存数量（超出按 LRU 自动释放 Texture2D/Sprite 显存）")]
+        public int MaxAvatarCacheCount = 64;
+
         /// <summary>
         /// 自动按当前编译目标平台返回生效的 PlayMode（无需在打小游戏包与打 APK/iOS 包之间手动来回改配置）。
         /// </summary>

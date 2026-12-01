@@ -51,6 +51,7 @@ namespace SimpleFramework
         public static TimerModule Timer => TimerModule.Instance;
         public static ObjectPoolModule Pool => ObjectPoolModule.Instance;
         public static SaveModule Save => SaveModule.Instance;
+        public static HttpModule Http => HttpModule.Instance;
         public static SDKModule SDK => SDKModule.Instance;
         public static AnalyticsModule Analytics => AnalyticsModule.Instance;
 
@@ -69,6 +70,9 @@ namespace SimpleFramework
             Save.Active();
             Timer.Active();
             Audio.Active();
+            Http.Active();
+            if (cfg.HttpTimeoutSeconds > 0) Http.DefaultTimeoutSeconds = cfg.HttpTimeoutSeconds;
+            if (cfg.MaxAvatarCacheCount > 0) Http.MaxAvatarCacheCount = cfg.MaxAvatarCacheCount;
         }
 
         public static void SetCurrentGameType(GameType gameType)
