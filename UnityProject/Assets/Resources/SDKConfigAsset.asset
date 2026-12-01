@@ -1,0 +1,157 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 673531457f6de664ca54184343320da8, type: 3}
+  m_Name: SDKConfigAsset
+  m_EditorClassIdentifier: 
+  CurrentGameType: 0
+  AllGameConfigs:
+  - InspectorTitle: "[None] \u4E13\u5C5E\u914D\u7F6E"
+    GameType: 0
+    WechatConfig:
+      AppId: 
+      GameId: 
+      EnableAutoLogin: 0
+      OpenIdServerUrl: 
+      VideoAdId: 
+      InterstitialAdId: 
+      ShareTitle: 
+      ShareImageUrl: 
+      EnableDnSdkReport: 0
+      UserActionSetId: 
+      SecretKey: 
+      StoreFeedContentId1: 
+      StoreFeedContentId2: 
+      StoreFeedContentId3: 
+    DouyinConfig:
+      AppId: 
+      GameId: 
+      EnableAutoLogin: 0
+      OpenIdServerUrl: 
+      VideoAdId: 
+      InterstitialAdId: 
+      ShareTitle: 
+      ShareImageUrl: 
+      EnableDnSdkReport: 0
+      UserActionSetId: 
+      SecretKey: 
+      StoreFeedContentId1: 
+      StoreFeedContentId2: 
+      StoreFeedContentId3: 
+    EditorConfig:
+      AppId: 
+      GameId: 
+      EnableAutoLogin: 0
+      OpenIdServerUrl: 
+      VideoAdId: 
+      InterstitialAdId: 
+      ShareTitle: 
+      ShareImageUrl: 
+      EnableDnSdkReport: 0
+      UserActionSetId: 
+      SecretKey: 
+      StoreFeedContentId1: 
+      StoreFeedContentId2: 
+      StoreFeedContentId3: 
+  - InspectorTitle: "[DemoGameA] \u4E13\u5C5E\u914D\u7F6E"
+    GameType: 1
+    WechatConfig:
+      AppId: 
+      GameId: 
+      EnableAutoLogin: 0
+      OpenIdServerUrl: 
+      VideoAdId: 
+      InterstitialAdId: 
+      ShareTitle: 
+      ShareImageUrl: 
+      EnableDnSdkReport: 0
+      UserActionSetId: 
+      SecretKey: 
+      StoreFeedContentId1: 
+      StoreFeedContentId2: 
+      StoreFeedContentId3: 
+    DouyinConfig:
+      AppId: 
+      GameId: 
+      EnableAutoLogin: 0
+      OpenIdServerUrl: 
+      VideoAdId: 
+      InterstitialAdId: 
+      ShareTitle: 
+      ShareImageUrl: 
+      EnableDnSdkReport: 0
+      UserActionSetId: 
+      SecretKey: 
+      StoreFeedContentId1: 
+      StoreFeedContentId2: 
+      StoreFeedContentId3: 
+    EditorConfig:
+      AppId: 
+      GameId: 
+      EnableAutoLogin: 0
+      OpenIdServerUrl: 
+      VideoAdId: 
+      InterstitialAdId: 
+      ShareTitle: 
+      ShareImageUrl: 
+      EnableDnSdkReport: 0
+      UserActionSetId: 
+      SecretKey: 
+      StoreFeedContentId1: 
+      StoreFeedContentId2: 
+      StoreFeedContentId3: 
+  - InspectorTitle: "[DemoGameB] \u4E13\u5C5E\u914D\u7F6E"
+    GameType: 2
+    WechatConfig:
+      AppId: 
+      GameId: 
+      EnableAutoLogin: 0
+      OpenIdServerUrl: 
+      VideoAdId: 
+      InterstitialAdId: 
+      ShareTitle: 
+      ShareImageUrl: 
+      EnableDnSdkReport: 0
+      UserActionSetId: 
+      SecretKey: 
+      StoreFeedContentId1: 
+      StoreFeedContentId2: 
+      StoreFeedContentId3: 
+    DouyinConfig:
+      AppId: 
+      GameId: 
+      EnableAutoLogin: 0
+      OpenIdServerUrl: 
+      VideoAdId: 
+      InterstitialAdId: 
+      ShareTitle: 
+      ShareImageUrl: 
+      EnableDnSdkReport: 0
+      UserActionSetId: 
+      SecretKey: 
+      StoreFeedContentId1: 
+      StoreFeedContentId2: 
+      StoreFeedContentId3: 
+    EditorConfig:
+      AppId: 
+      GameId: 
+      EnableAutoLogin: 0
+      OpenIdServerUrl: 
+      VideoAdId: 
+      InterstitialAdId: 
+      ShareTitle: 
+      ShareImageUrl: 
+      EnableDnSdkReport: 0
+      UserActionSetId: 
+      SecretKey: 
+      StoreFeedContentId1: 
+      StoreFeedContentId2: 
+      StoreFeedContentId3: 
