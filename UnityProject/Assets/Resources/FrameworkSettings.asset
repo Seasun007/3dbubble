@@ -15,9 +15,9 @@ MonoBehaviour:
   TargetFrameRate: 60
   EnableDebugLog: 1
   DefaultPackageName: DefaultPackage
-  LoadSource: 1
-  HostServerURL: http://127.0.0.1:8080/WebGL/DefaultPackage/v1_0
-  FallbackHostServerURL: http://127.0.0.1:8080/WebGL/DefaultPackage/v1_0
+  LoadSource: 0
+  HostServerURL: http://127.0.0.1:8080/WebGL/DefaultPackage/v1_1
+  FallbackHostServerURL: http://127.0.0.1:8080/WebGL/DefaultPackage/v1_1
   PreloadTag: PRELOAD
   AutoUnloadBundleWhenUnused: 0
   OperationMaxTimeSliceMs: 30

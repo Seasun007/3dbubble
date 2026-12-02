@@ -5,6 +5,14 @@ using UnityEngine;
 
 namespace SimpleFramework
 {
+    /// <summary>
+    /// 全局前后台切换强类型事件（通过 GameEvent.Subscribe&lt;AppLifecycleEvent&gt; 监听，适用于离线收益结算与状态暂停）。
+    /// </summary>
+    public struct AppLifecycleEvent
+    {
+        public bool IsForeground;
+    }
+
     public interface IUpdate
     {
         void OnUpdate();
@@ -34,7 +42,9 @@ namespace SimpleFramework
 
         private bool _isIteratingUpdate;
         private float _savedTimeScale = 1f;
+        private bool _isInBackground;
         public bool IsGamePaused { get; private set; }
+        public bool IsInBackground => _isInBackground;
 
         public event Action<bool> OnFocusChanged;
         public event Action<bool> OnPauseChanged;
@@ -132,11 +142,47 @@ namespace SimpleFramework
         private void OnApplicationPause(bool pauseStatus)
         {
             OnPauseChanged?.Invoke(pauseStatus);
+            if (pauseStatus)
+            {
+                NotifyAppBackground();
+            }
+            else
+            {
+                NotifyAppForeground();
+            }
         }
 
         private void OnApplicationQuit()
         {
+            GameModule.Save.Save();
             OnApplicationQuitting?.Invoke();
+        }
+
+        /// <summary>
+        /// 统一进入后台处理（去重防抖：自动落盘本地存档并广播 AppLifecycleEvent）。
+        /// </summary>
+        public void NotifyAppBackground()
+        {
+            if (_isInBackground) return;
+            _isInBackground = true;
+
+            GameModule.Save.Save();
+            GameEvent.Publish(new AppLifecycleEvent { IsForeground = false });
+        }
+
+        /// <summary>
+        /// 统一回到前台处理（广播 AppLifecycleEvent 并自动尝试唤醒被系统中断的音频流）。
+        /// </summary>
+        public void NotifyAppForeground()
+        {
+            if (!_isInBackground) return;
+            _isInBackground = false;
+
+            GameEvent.Publish(new AppLifecycleEvent { IsForeground = true });
+            if (!IsGamePaused)
+            {
+                GameModule.Audio.RecoverAudioAfterInterruption();
+            }
         }
 
         public void AddUpdateListener(IUpdate listener)
@@ -217,6 +263,7 @@ namespace SimpleFramework
             IsGamePaused = false;
             Time.timeScale = _savedTimeScale > 0f ? _savedTimeScale : 1f;
             AudioListener.pause = false;
+            GameModule.Audio.RecoverAudioAfterInterruption();
         }
 
         public Coroutine RunCoroutine(IEnumerator routine)

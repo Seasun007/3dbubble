@@ -1,24 +1,22 @@
-
-UnityProject/UserSettings/Layouts/default-2021.dwlt
-UnityProject/UserSettings/Search.settings
+# 构建产物与打包输出（禁止入库）
 Builds/
+UnityProject/Bundles/
+UnityProject/Assets/StreamingAssets/yoo/
+UnityProject/Assets/StreamingAssets/yoo.meta
 
-#Luban
-Tools/Luban/
-Tools/Luban.ClientServer/
-Configs/.cache.meta
-GenerateDatas/
+# 本地临时测试 CDN 启动脚本
+StartLocalCdnServer.bat
+StartLocalCdnServer.ps1
 
-#FileServer
-Tools/FileServer/AssetRoot
-
+# Unity 编辑器本地用户状态与缓存
+UnityProject/UserSettings/Layouts/
+UnityProject/UserSettings/Search.settings
 UnityProject/ProjectSettings/CommonBurstAotSettings.json
-UnityProject/ProjectSettings/BurstAotSettings_StandaloneWindows.json
+UnityProject/ProjectSettings/BurstAotSettings_*.json
 
-#GameEventSourceGenerator
-Tools/GameEventSourceGenerator/*/.idea
-Tools/GameEventSourceGenerator/*/bin
-Tools/GameEventSourceGenerator/*/obj
-
-#openspec
-openspec/
+# IDE 临时目录
+.vs/
+.idea/
+*.csproj
+*.sln
+*.user

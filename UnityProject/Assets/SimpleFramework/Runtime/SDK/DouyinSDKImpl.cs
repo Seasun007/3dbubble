@@ -37,12 +37,14 @@ namespace SimpleFramework
 
                 TT.GetAppLifeCycle().OnHide += () =>
                 {
-                    Log.DebugLog("[DouyinSDK] 切入后台");
+                    Log.DebugLog("[DouyinSDK] 切入后台，自动落盘存档");
+                    GameModule.Driver.NotifyAppBackground();
                 };
 
                 TT.GetAppLifeCycle().OnShow += dict =>
                 {
-                    Log.DebugLog("[DouyinSDK] 回到前台");
+                    Log.DebugLog("[DouyinSDK] 回到前台，恢复音频并检查场景值");
+                    GameModule.Driver.NotifyAppForeground();
                     if (dict != null && dict.ContainsKey("location") && dict["location"] as string == "sidebar_card")
                     {
                         _isFromSidebar = true;

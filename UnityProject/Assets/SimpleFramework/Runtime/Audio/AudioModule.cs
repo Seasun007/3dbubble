@@ -226,6 +226,41 @@ namespace SimpleFramework
             _clipCache.Clear();
         }
 
+        /// <summary>
+        /// 响应系统音频中断开始（如来电、语音、有声广告弹出）。
+        /// </summary>
+        public void PauseAllForInterruption()
+        {
+            AudioListener.pause = true;
+            if (_musicSource != null && _musicSource.isPlaying)
+            {
+                _musicSource.Pause();
+            }
+        }
+
+        /// <summary>
+        /// 响应系统音频中断结束或小游戏切回前台：修复 iOS WebGL WebAudio 断流后 BGM 彻底静音的问题。
+        /// </summary>
+        public void RecoverAudioAfterInterruption()
+        {
+            if (GameModule.HasDriver && GameModule.Driver.IsGamePaused) return;
+
+            AudioListener.pause = false;
+            if (_musicSource != null && _currentMusicClip != null && _musicEnable)
+            {
+                _musicSource.mute = false;
+                _musicSource.volume = _musicVolume;
+                if (!_musicSource.isPlaying)
+                {
+                    _musicSource.UnPause();
+                    if (!_musicSource.isPlaying)
+                    {
+                        _musicSource.Play();
+                    }
+                }
+            }
+        }
+
         protected override void OnRelease()
         {
             StopMusic();

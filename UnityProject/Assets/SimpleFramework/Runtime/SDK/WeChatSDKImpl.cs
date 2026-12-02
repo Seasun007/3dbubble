@@ -63,6 +63,7 @@ namespace SimpleFramework
             {
                 Log.Info($"[WeChatSDK] 初始化完成，code={code}");
                 InitSceneListener();
+                CheckMiniGameUpdate();
 
                 if (!string.IsNullOrEmpty(_config.VideoAdId))
                 {
@@ -461,13 +462,76 @@ namespace SimpleFramework
             WX.OnShow(res =>
             {
                 _gameVisible = true;
+                GameModule.Driver.NotifyAppForeground();
                 if (res != null) DispatchScene(res.scene);
             });
 
             WX.OnHide(_ =>
             {
                 _gameVisible = false;
+                GameModule.Driver.NotifyAppBackground();
             });
+
+            WX.OnAudioInterruptionBegin(_ =>
+            {
+                GameModule.Audio.PauseAllForInterruption();
+            });
+
+            WX.OnAudioInterruptionEnd(_ =>
+            {
+                GameModule.Audio.RecoverAudioAfterInterruption();
+            });
+        }
+
+        /// <summary>
+        /// 微信小游戏冷启动新版本检测与强更引导（确保老玩家后台常驻旧包能及时重启升级）。
+        /// </summary>
+        private void CheckMiniGameUpdate()
+        {
+#if !UNITY_EDITOR
+            try
+            {
+                var updateMgr = WX.GetUpdateManager();
+                if (updateMgr == null) return;
+
+                updateMgr.OnCheckForUpdate(res =>
+                {
+                    if (res != null && res.hasUpdate)
+                    {
+                        Log.Info("[WeChatSDK] 检测到小游戏新版本，正在后台下载...");
+                    }
+                });
+
+                updateMgr.OnUpdateReady(_ =>
+                {
+                    Log.Info("[WeChatSDK] 小游戏新版本已下载完成，弹窗提示重启应用");
+                    WX.ShowModal(new ShowModalOption
+                    {
+                        title = "更新提示",
+                        content = "发现新版本，请重启游戏以体验最新内容！",
+                        showCancel = false,
+                        confirmText = "立即重启",
+                        success = modalRes =>
+                        {
+                            if (modalRes != null && modalRes.confirm)
+                            {
+                                GameModule.Save.Save();
+                                updateMgr.ApplyUpdate();
+                            }
+                        }
+                    });
+                });
+
+                updateMgr.OnUpdateFailed(_ =>
+                {
+                    Log.Warning("[WeChatSDK] 小游戏新版本下载失败，将在下次冷启动重试");
+                });
+            }
+            catch (Exception e)
+            {
+                Log.Warning($"[WeChatSDK] 注册版本更新检测异常: {e.Message}");
+            }
+#endif
         }
 
         private void DispatchScene(double scene)
