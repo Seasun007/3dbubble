@@ -227,13 +227,21 @@ namespace WeChatWASM
                     else
                     {
                         var rootPath = Directory.GetParent(Application.dataPath).FullName;
-                        string webglDir = WXExtEnvDef.GETDEF("WEIXINMINIGAME") ? "WeixinMiniGame" : "WebGL";
+                        string beeTargetDir = WXExtEnvDef.GETDEF("PLATFORM_WEIXINMINIGAME") ? "WeixinMiniGame" : "WebGL";
 #if PLATFORM_PLAYABLEADS
-                        webglDir = "PlayableAds";
+                        beeTargetDir = "PlayableAds";
 #endif
-                        symFile1 = Path.Combine(rootPath, "Library", "Bee", "artifacts", webglDir, "build", "debug_WebGL_wasm", "build.js.symbols");
+                        symFile1 = Path.Combine(rootPath, "Library", "Bee", "artifacts", beeTargetDir, "build", "debug_WebGL_wasm", "build.js.symbols");
+                        if (!File.Exists(symFile1))
+                        {
+                            string fallbackSym = Path.Combine(rootPath, "Library", "Bee", "artifacts", "WebGL", "build", "debug_WebGL_wasm", "build.js.symbols");
+                            if (File.Exists(fallbackSym)) symFile1 = fallbackSym;
+                        }
                     }
-                    WeChatWASM.UnityUtil.preprocessSymbols(symFile1, GetWebGLSymbolPath());
+                    if (File.Exists(symFile1))
+                    {
+                        WeChatWASM.UnityUtil.preprocessSymbols(symFile1, GetWebGLSymbolPath());
+                    }
                     // WeChatWASM.UnityUtil.preprocessSymbols(GetWebGLSymbolPath());
                 }
 
