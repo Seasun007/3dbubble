@@ -364,7 +364,10 @@ namespace GameLogic
         {
             if (_textModeInfo == null) return;
             string ver = string.IsNullOrEmpty(GameModule.Resource.PackageVersion) ? "Sim" : GameModule.Resource.PackageVersion;
-            _textModeInfo.text = $"PlayMode: {GameModule.Resource.PlayMode} | Ver: {ver} | 场上实例: 直载 {_directInstances.Count} + 池化 {_pooledInstances.Count}";
+            string src = GameModule.Resource.PlayMode == YooAsset.EPlayMode.EditorSimulateMode
+                ? "EditorSimulate"
+                : GameModule.Resource.LoadSource.ToString();
+            _textModeInfo.text = $"加载源: {src} ({GameModule.Resource.PlayMode}) | Ver: {ver} | 实例: 直载 {_directInstances.Count} + 池化 {_pooledInstances.Count}";
         }
 
         private void WriteLog(string msg)

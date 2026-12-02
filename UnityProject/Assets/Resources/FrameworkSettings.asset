@@ -15,9 +15,7 @@ MonoBehaviour:
   TargetFrameRate: 60
   EnableDebugLog: 1
   DefaultPackageName: DefaultPackage
-  WebGLPlayMode: 3
-  WebGLHasStreamingAssets: 0
-  MobilePlayMode: 1
+  LoadSource: 1
   HostServerURL: http://127.0.0.1:8080/WebGL/DefaultPackage/v1_0
   FallbackHostServerURL: http://127.0.0.1:8080/WebGL/DefaultPackage/v1_0
   PreloadTag: PRELOAD

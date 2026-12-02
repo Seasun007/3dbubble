@@ -55,6 +55,7 @@ namespace SimpleFramework
         }
 
         public EPlayMode PlayMode { get; private set; } = EPlayMode.EditorSimulateMode;
+        public EResourceLoadSource LoadSource { get; private set; } = EResourceLoadSource.RemoteCDN;
         public string DefaultPackageName { get; private set; } = "DefaultPackage";
         public string PackageVersion { get; private set; } = string.Empty;
         public ResourcePackage DefaultPackage { get; private set; }
@@ -71,6 +72,7 @@ namespace SimpleFramework
             }
 
             DefaultPackageName = string.IsNullOrEmpty(settings.DefaultPackageName) ? "DefaultPackage" : settings.DefaultPackageName;
+            LoadSource = settings.LoadSource;
             PlayMode = settings.GetEffectivePlayMode();
 
             if (!_isYooInitialized)
@@ -111,7 +113,8 @@ namespace SimpleFramework
             }
 
             PackageVersion = versionOp.PackageVersion;
-            Log.Info($"[ResourceModule] 当前资源模式: {PlayMode}, 版本: {PackageVersion}");
+            string sourceDesc = PlayMode == EPlayMode.EditorSimulateMode ? "EditorSimulate" : LoadSource.ToString();
+            Log.Info($"[ResourceModule] 当前资源模式: {PlayMode} (加载源: {sourceDesc}), 版本: {PackageVersion}");
 
             var manifestOp = package.UpdatePackageManifestAsync(PackageVersion);
             await manifestOp.ToUniTask();
@@ -183,9 +186,10 @@ namespace SimpleFramework
                 case EPlayMode.HostPlayMode:
                 {
                     IRemoteServices remote = new RemoteServices(settings.HostServerURL, settings.FallbackHostServerURL);
+                    bool includeBuiltin = settings.LoadSource == EResourceLoadSource.HybridTagAndCDN;
                     var p = new HostPlayModeParameters
                     {
-                        BuildinFileSystemParameters = FileSystemParameters.CreateDefaultBuildinFileSystemParameters(),
+                        BuildinFileSystemParameters = includeBuiltin ? FileSystemParameters.CreateDefaultBuildinFileSystemParameters() : null,
                         CacheFileSystemParameters = FileSystemParameters.CreateDefaultCacheFileSystemParameters(remote),
                         AutoUnloadBundleWhenUnused = settings.AutoUnloadBundleWhenUnused
                     };
@@ -194,46 +198,45 @@ namespace SimpleFramework
 
                 case EPlayMode.WebPlayMode:
                 {
-                    IRemoteServices remote = new RemoteServices(settings.HostServerURL, settings.FallbackHostServerURL);
+                    bool useStreaming = settings.LoadSource != EResourceLoadSource.RemoteCDN;
+                    bool useRemoteCdn = settings.LoadSource != EResourceLoadSource.StreamingAssets;
+                    IRemoteServices remote = useRemoteCdn ? new RemoteServices(settings.HostServerURL, settings.FallbackHostServerURL) : null;
+
                     var p = new WebPlayModeParameters
                     {
                         AutoUnloadBundleWhenUnused = settings.AutoUnloadBundleWhenUnused
                     };
 
 #if UNITY_WEBGL && WEIXINMINIGAME && !UNITY_EDITOR
-                    Log.Info("[ResourceModule] 启用微信小游戏缓存文件系统 (WechatFileSystem)");
+                    Log.Info($"[ResourceModule] 启用微信小游戏文件系统 (WechatFileSystem, 加载源={settings.LoadSource})");
                     string wxPackageRoot = $"{WeChatWASM.WX.env.USER_DATA_PATH}/__GAME_FILE_CACHE";
                     p.WebServerFileSystemParameters = WechatFileSystemCreater.CreateFileSystemParameters(wxPackageRoot, remote);
 #elif UNITY_WEBGL && DOUYINMINIGAME && !UNITY_EDITOR
-                    Log.Info("[ResourceModule] 启用抖音小游戏缓存文件系统 (TiktokFileSystem)");
+                    Log.Info($"[ResourceModule] 启用抖音小游戏文件系统 (TiktokFileSystem, 加载源={settings.LoadSource})");
                     p.WebServerFileSystemParameters = TiktokFileSystemCreater.CreateFileSystemParameters("yoo", remote);
 #else
-                    bool hasStreamingCatalog;
-#if UNITY_EDITOR
-                    string catalogPath = $"{Application.streamingAssetsPath}/yoo/{DefaultPackageName}/BuildinCatalog.bytes";
-                    hasStreamingCatalog = System.IO.File.Exists(catalogPath);
-#else
-                    hasStreamingCatalog = settings.WebGLHasStreamingAssets;
-#endif
-                    if (hasStreamingCatalog)
+                    if (useStreaming)
                     {
-                        Log.Info("[ResourceModule] WebPlayMode 挂载 StreamingAssets 内置文件系统");
+                        Log.Info("[ResourceModule] WebPlayMode 挂载 StreamingAssets 包内文件系统");
                         p.WebServerFileSystemParameters = FileSystemParameters.CreateDefaultWebServerFileSystemParameters();
                     }
 
-                    if (!string.IsNullOrEmpty(settings.HostServerURL))
+                    if (useRemoteCdn)
                     {
-                        Log.Info($"[ResourceModule] WebPlayMode 挂载远端 CDN 文件系统 -> {settings.HostServerURL}");
+                        if (string.IsNullOrEmpty(settings.HostServerURL))
+                        {
+                            Log.Error("[ResourceModule] 当前选择了从远端 CDN 加载，但 FrameworkSettings.HostServerURL 为空！");
+                        }
+                        else
+                        {
+                            Log.Info($"[ResourceModule] WebPlayMode 挂载远端 CDN 文件系统 -> {settings.HostServerURL}");
 #if UNITY_EDITOR
-                        const bool disableWebCacheInEditor = true;
+                            const bool disableWebCacheInEditor = true;
 #else
-                        const bool disableWebCacheInEditor = false;
+                            const bool disableWebCacheInEditor = false;
 #endif
-                        p.WebRemoteFileSystemParameters = FileSystemParameters.CreateDefaultWebRemoteFileSystemParameters(remote, disableUnityWebCache: disableWebCacheInEditor);
-                    }
-                    else if (!hasStreamingCatalog)
-                    {
-                        Log.Error("[ResourceModule] WebPlayMode 下既无 StreamingAssets 内置资源，HostServerURL 也为空！");
+                            p.WebRemoteFileSystemParameters = FileSystemParameters.CreateDefaultWebRemoteFileSystemParameters(remote, disableUnityWebCache: disableWebCacheInEditor);
+                        }
                     }
 #endif
                     return package.InitializeAsync(p);

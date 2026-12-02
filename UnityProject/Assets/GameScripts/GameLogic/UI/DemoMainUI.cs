@@ -71,7 +71,10 @@ namespace GameLogic
             {
                 _textTitle.text = "SimpleFramework Ready";
             }
-            RefreshInfo($"当前项目: {GameModule.CurrentGameType} | 资源模式: {GameModule.Resource.PlayMode}\n累计测试发奖次数: {_rewardCount}");
+            string srcLabel = GameModule.Resource.PlayMode == YooAsset.EPlayMode.EditorSimulateMode
+                ? "EditorSimulate (免打AB)"
+                : $"{GameModule.Resource.LoadSource} ({GameModule.Resource.PlayMode})";
+            RefreshInfo($"当前项目: {GameModule.CurrentGameType} | 加载源: {srcLabel}\n累计测试发奖次数: {_rewardCount}");
         }
 
         private void OnClickOpenResDemoBtn()

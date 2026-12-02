@@ -6,11 +6,16 @@ using YooAsset;
 namespace SimpleFramework.Editor
 {
     /// <summary>
-    /// 快捷启动与编辑器资源运行模式菜单（一键从 main 场景启动、切换 YooAsset EditorPlayMode、清理本地存档）。
+    /// 快捷启动与编辑器资源运行模式菜单（选择加载源时，自动同步「运行时从哪加载」与「打包时是否拷入 StreamingAssets」）。
     /// </summary>
     public static class EditorQuickMenu
     {
         private const string MainScenePath = "Assets/Scenes/main.unity";
+
+        private const string MenuSim = "SimpleFramework/资源运行模式 (Editor)/1. 编辑器模拟模式 (免打 AB，日常开发推荐)";
+        private const string MenuStreaming = "SimpleFramework/资源运行模式 (Editor)/2. 从 StreamingAssets 加载 (打包自动拷入 StreamingAssets)";
+        private const string MenuRemoteCdn = "SimpleFramework/资源运行模式 (Editor)/3. 从远端 CDN 加载 (打包不拷入 StreamingAssets)";
+        private const string MenuHybrid = "SimpleFramework/资源运行模式 (Editor)/4. 混合热更模式 (仅拷 PRELOAD 首包至 StreamingAssets + 其余走 CDN)";
 
         [MenuItem("SimpleFramework/快捷运行/从启动场景运行 (Play Main Scene) %#p", priority = 1)]
         public static void PlayFromMainScene()
@@ -28,43 +33,62 @@ namespace SimpleFramework.Editor
             }
         }
 
-        [MenuItem("SimpleFramework/资源运行模式 (Editor)/1. 编辑器模拟模式 (EditorSimulateMode - 推荐日常开发)", priority = 20)]
-        public static void SetSimulateMode() => SetPlayMode(EPlayMode.EditorSimulateMode);
+        [MenuItem(MenuSim, priority = 20)]
+        public static void SetSimulateMode()
+        {
+            EditorPrefs.SetBool(FrameworkSettings.EditorSimulatePrefKey, true);
+            Debug.Log("<b><color=#2ECC71>[SimpleFramework] 已切换为：编辑器模拟模式（免打 AB 直接运行）</color></b>");
+        }
 
-        [MenuItem("SimpleFramework/资源运行模式 (Editor)/1. 编辑器模拟模式 (EditorSimulateMode - 推荐日常开发)", true)]
+        [MenuItem(MenuSim, true)]
         public static bool ValidateSimulateMode()
         {
-            Menu.SetChecked("SimpleFramework/资源运行模式 (Editor)/1. 编辑器模拟模式 (EditorSimulateMode - 推荐日常开发)", GetPlayMode() == EPlayMode.EditorSimulateMode);
+            Menu.SetChecked(MenuSim, IsSimulateMode());
             return true;
         }
 
-        [MenuItem("SimpleFramework/资源运行模式 (Editor)/2. 单机包内模式 (OfflinePlayMode)", priority = 21)]
-        public static void SetOfflineMode() => SetPlayMode(EPlayMode.OfflinePlayMode);
-
-        [MenuItem("SimpleFramework/资源运行模式 (Editor)/2. 单机包内模式 (OfflinePlayMode)", true)]
-        public static bool ValidateOfflineMode()
+        [MenuItem(MenuStreaming, priority = 21)]
+        public static void SetStreamingAssetsMode()
         {
-            Menu.SetChecked("SimpleFramework/资源运行模式 (Editor)/2. 单机包内模式 (OfflinePlayMode)", GetPlayMode() == EPlayMode.OfflinePlayMode);
+            EditorPrefs.SetBool(FrameworkSettings.EditorSimulatePrefKey, false);
+            AssetBundleBuildTool.SetLoadSourceAndSyncBuildConfig(EResourceLoadSource.StreamingAssets);
+            Debug.Log("<b><color=#2ECC71>[SimpleFramework] 已切换为：从 StreamingAssets 加载 -> 后续打包将自动拷入 StreamingAssets，运行时直接从包内读取！</color></b>");
+        }
+
+        [MenuItem(MenuStreaming, true)]
+        public static bool ValidateStreamingAssetsMode()
+        {
+            Menu.SetChecked(MenuStreaming, !IsSimulateMode() && GetCurrentLoadSource() == EResourceLoadSource.StreamingAssets);
             return true;
         }
 
-        [MenuItem("SimpleFramework/资源运行模式 (Editor)/3. 远端热更模式 (HostPlayMode)", priority = 22)]
-        public static void SetHostMode() => SetPlayMode(EPlayMode.HostPlayMode);
-
-        [MenuItem("SimpleFramework/资源运行模式 (Editor)/3. 远端热更模式 (HostPlayMode)", true)]
-        public static bool ValidateHostMode()
+        [MenuItem(MenuRemoteCdn, priority = 22)]
+        public static void SetRemoteCdnMode()
         {
-            Menu.SetChecked("SimpleFramework/资源运行模式 (Editor)/3. 远端热更模式 (HostPlayMode)", GetPlayMode() == EPlayMode.HostPlayMode);
+            EditorPrefs.SetBool(FrameworkSettings.EditorSimulatePrefKey, false);
+            AssetBundleBuildTool.SetLoadSourceAndSyncBuildConfig(EResourceLoadSource.RemoteCDN);
+            Debug.Log("<b><color=#2ECC71>[SimpleFramework] 已切换为：从远端 CDN 加载 -> 后续打包将不拷入 StreamingAssets 并自动清理残留，运行时从 CDN 拉取！</color></b>");
+        }
+
+        [MenuItem(MenuRemoteCdn, true)]
+        public static bool ValidateRemoteCdnMode()
+        {
+            Menu.SetChecked(MenuRemoteCdn, !IsSimulateMode() && GetCurrentLoadSource() == EResourceLoadSource.RemoteCDN);
             return true;
         }
 
-        [MenuItem("SimpleFramework/资源运行模式 (Editor)/4. 小游戏 / WebGL 模式 (WebPlayMode)", priority = 23)]
-        public static void SetWebMode() => SetPlayMode(EPlayMode.WebPlayMode);
-
-        [MenuItem("SimpleFramework/资源运行模式 (Editor)/4. 小游戏 / WebGL 模式 (WebPlayMode)", true)]
-        public static bool ValidateWebMode()
+        [MenuItem(MenuHybrid, priority = 23)]
+        public static void SetHybridMode()
         {
-            Menu.SetChecked("SimpleFramework/资源运行模式 (Editor)/4. 小游戏 / WebGL 模式 (WebPlayMode)", GetPlayMode() == EPlayMode.WebPlayMode);
+            EditorPrefs.SetBool(FrameworkSettings.EditorSimulatePrefKey, false);
+            AssetBundleBuildTool.SetLoadSourceAndSyncBuildConfig(EResourceLoadSource.HybridTagAndCDN);
+            Debug.Log("<b><color=#2ECC71>[SimpleFramework] 已切换为：混合热更模式 -> 打包仅拷贝 PRELOAD 标签至 StreamingAssets，其余从 CDN 拉取！</color></b>");
+        }
+
+        [MenuItem(MenuHybrid, true)]
+        public static bool ValidateHybridMode()
+        {
+            Menu.SetChecked(MenuHybrid, !IsSimulateMode() && GetCurrentLoadSource() == EResourceLoadSource.HybridTagAndCDN);
             return true;
         }
 
@@ -76,15 +100,15 @@ namespace SimpleFramework.Editor
             Debug.Log("<b><color=#F39C12>[SimpleFramework] 本地 PlayerPrefs 存档已全部清空。</color></b>");
         }
 
-        private static EPlayMode GetPlayMode()
+        private static bool IsSimulateMode()
         {
-            return (EPlayMode)EditorPrefs.GetInt(FrameworkSettings.EditorPlayModePrefKey, (int)EPlayMode.EditorSimulateMode);
+            return EditorPrefs.GetBool(FrameworkSettings.EditorSimulatePrefKey, true);
         }
 
-        private static void SetPlayMode(EPlayMode mode)
+        private static EResourceLoadSource GetCurrentLoadSource()
         {
-            EditorPrefs.SetInt(FrameworkSettings.EditorPlayModePrefKey, (int)mode);
-            Debug.Log($"[SimpleFramework] Editor 资源运行模式已切换为: <b>{mode}</b>");
+            var fw = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
+            return fw != null ? fw.LoadSource : EResourceLoadSource.RemoteCDN;
         }
     }
 }

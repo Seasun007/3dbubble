@@ -28,6 +28,13 @@ namespace SimpleFramework.Editor
             BuildTarget.StandaloneWindows64
         };
 
+        private static readonly string[] LoadSourceLabels =
+        {
+            "从 StreamingAssets 加载（打包自动拷入 StreamingAssets，免 CDN）",
+            "从远端 CDN 加载（默认推荐，打包不拷入 StreamingAssets 并清空残留）",
+            "混合热更模式（仅拷指定 Tag 首包至 StreamingAssets + 其余走 CDN）"
+        };
+
         private AssetBundleBuildConfig _cfg;
         private Vector2 _scrollPos;
         private bool _foldoutOptimize = true;
@@ -94,41 +101,32 @@ namespace SimpleFramework.Editor
             EditorGUILayout.LabelField("场景预设一键切换（自动匹配最优拷贝与压缩策略）：", EditorStyles.miniBoldLabel);
             EditorGUILayout.BeginHorizontal();
 
-            if (GUILayout.Button("1. 小游戏远端 CDN 预设\n(首包最小 <1MB)", GUILayout.Height(36)))
+            if (GUILayout.Button("1. 远端 CDN 模式预设\n(不拷入 StreamingAssets)", GUILayout.Height(36)))
             {
                 _cfg.BuildTarget = BuildTarget.WebGL;
                 _cfg.CompressOption = ECompressOption.LZ4;
                 _cfg.FileNameStyle = EFileNameStyle.HashName;
-                _cfg.BuildinFileCopyOption = EBuildinFileCopyOption.None;
-                _cfg.CleanStreamingAssetsWhenCopyNone = true;
                 _cfg.StripTypeTreeReleaseOnly = false;
-                SetFrameworkPlayMode(isWebGL: true, EPlayMode.WebPlayMode);
-                AssetBundleBuildTool.SaveConfig(_cfg);
+                AssetBundleBuildTool.SetLoadSourceAndSyncBuildConfig(EResourceLoadSource.RemoteCDN, _cfg);
             }
 
-            if (GUILayout.Button("2. APK / iOS 单机整包预设\n(资源全进包，免 CDN)", GUILayout.Height(36)))
+            if (GUILayout.Button("2. StreamingAssets 整包预设\n(打包自动拷入包内，免 CDN)", GUILayout.Height(36)))
             {
-                if (_cfg.BuildTarget == BuildTarget.WebGL) _cfg.BuildTarget = BuildTarget.Android;
                 _cfg.CompressOption = ECompressOption.LZ4;
                 _cfg.FileNameStyle = EFileNameStyle.HashName;
-                _cfg.BuildinFileCopyOption = EBuildinFileCopyOption.ClearAndCopyAll;
                 _cfg.StripTypeTreeReleaseOnly = false;
                 _cfg.PlayerOutputPath = GetDefaultPlayerOutputPath(_cfg.BuildTarget, _cfg.PackageVersion);
-                SetFrameworkPlayMode(isWebGL: false, EPlayMode.OfflinePlayMode);
-                AssetBundleBuildTool.SaveConfig(_cfg);
+                AssetBundleBuildTool.SetLoadSourceAndSyncBuildConfig(EResourceLoadSource.StreamingAssets, _cfg);
             }
 
-            if (GUILayout.Button("3. APK / iOS 热更首包预设\n(仅拷 PRELOAD 标签)", GUILayout.Height(36)))
+            if (GUILayout.Button("3. 混合热更首包预设\n(仅拷 PRELOAD 至包内 + CDN)", GUILayout.Height(36)))
             {
-                if (_cfg.BuildTarget == BuildTarget.WebGL) _cfg.BuildTarget = BuildTarget.Android;
                 _cfg.CompressOption = ECompressOption.LZ4;
                 _cfg.FileNameStyle = EFileNameStyle.HashName;
-                _cfg.BuildinFileCopyOption = EBuildinFileCopyOption.ClearAndCopyByTags;
                 _cfg.BuildinFileCopyTags = "PRELOAD";
                 _cfg.StripTypeTreeReleaseOnly = false;
                 _cfg.PlayerOutputPath = GetDefaultPlayerOutputPath(_cfg.BuildTarget, _cfg.PackageVersion);
-                SetFrameworkPlayMode(isWebGL: false, EPlayMode.HostPlayMode);
-                AssetBundleBuildTool.SaveConfig(_cfg);
+                AssetBundleBuildTool.SetLoadSourceAndSyncBuildConfig(EResourceLoadSource.HybridTagAndCDN, _cfg);
             }
 
             EditorGUILayout.EndHorizontal();
@@ -187,17 +185,26 @@ namespace SimpleFramework.Editor
             }
             EditorGUILayout.EndHorizontal();
 
-            // StreamingAssets 拷贝策略
-            _cfg.BuildinFileCopyOption = (EBuildinFileCopyOption)EditorGUILayout.EnumPopup("StreamingAssets 拷贝", _cfg.BuildinFileCopyOption);
-            if (_cfg.BuildinFileCopyOption is EBuildinFileCopyOption.ClearAndCopyByTags or EBuildinFileCopyOption.OnlyCopyByTags)
+            // 统一资源加载源与打包拷贝策略（单一选择同时控制运行时加载源与打包拷贝行为）
+            EResourceLoadSource curSource = GetFrameworkLoadSource();
+            int nextSourceIdx = EditorGUILayout.Popup("资源加载与拷贝方式", (int)curSource, LoadSourceLabels);
+            if (nextSourceIdx != (int)curSource)
             {
-                _cfg.BuildinFileCopyTags = EditorGUILayout.TextField("保留拷贝 Tag (分号分隔)", _cfg.BuildinFileCopyTags);
+                var nextSource = (EResourceLoadSource)nextSourceIdx;
+                AssetBundleBuildTool.SetLoadSourceAndSyncBuildConfig(nextSource, _cfg);
             }
-            else if (_cfg.BuildinFileCopyOption == EBuildinFileCopyOption.None)
+
+            if (curSource == EResourceLoadSource.HybridTagAndCDN)
             {
-                _cfg.CleanStreamingAssetsWhenCopyNone = EditorGUILayout.ToggleLeft(
-                    "构建前自动清空 Assets/StreamingAssets/yoo 旧残留（确保小游戏首包最小）",
-                    _cfg.CleanStreamingAssetsWhenCopyNone);
+                _cfg.BuildinFileCopyTags = EditorGUILayout.TextField("首包保留 Tag (分号分隔)", _cfg.BuildinFileCopyTags);
+            }
+            else if (curSource == EResourceLoadSource.StreamingAssets)
+            {
+                EditorGUILayout.HelpBox("当前为【从 StreamingAssets 加载】：点击打包时会自动将全部 AB 与清单拷入 Assets/StreamingAssets/yoo，运行时无需 CDN。", MessageType.None);
+            }
+            else
+            {
+                EditorGUILayout.HelpBox("当前为【从远端 CDN 加载】：点击打包时不会拷入 StreamingAssets（并自动清空旧残留），运行时默认从 CDN 拉取。", MessageType.None);
             }
 
             EditorGUILayout.EndVertical();
@@ -450,14 +457,10 @@ namespace SimpleFramework.Editor
             return summary;
         }
 
-        private static void SetFrameworkPlayMode(bool isWebGL, EPlayMode mode)
+        private static EResourceLoadSource GetFrameworkLoadSource()
         {
             var fw = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
-            if (fw == null) return;
-            if (isWebGL) fw.WebGLPlayMode = mode;
-            else fw.MobilePlayMode = mode;
-            EditorUtility.SetDirty(fw);
-            AssetDatabase.SaveAssets();
+            return fw != null ? fw.LoadSource : EResourceLoadSource.RemoteCDN;
         }
 
         private static string IncrementVersionTail(string ver)

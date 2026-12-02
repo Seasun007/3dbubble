@@ -102,10 +102,10 @@ namespace SimpleFramework.Editor
             // 6. 创建并配置 main.unity 启动场景（含 UIRoot、Main Camera、EventSystem、GameEntry）
             CreateOrUpdateMainScene();
 
-            // 7. 默认置为 EditorSimulateMode
-            if (!EditorPrefs.HasKey(FrameworkSettings.EditorPlayModePrefKey))
+            // 7. 默认首次置为 EditorSimulateMode
+            if (!EditorPrefs.HasKey(FrameworkSettings.EditorSimulatePrefKey))
             {
-                EditorPrefs.SetInt(FrameworkSettings.EditorPlayModePrefKey, (int)YooAsset.EPlayMode.EditorSimulateMode);
+                EditorPrefs.SetBool(FrameworkSettings.EditorSimulatePrefKey, true);
             }
 
             AssetDatabase.SaveAssets();

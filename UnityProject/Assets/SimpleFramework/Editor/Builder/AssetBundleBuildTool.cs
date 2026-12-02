@@ -69,41 +69,87 @@ namespace SimpleFramework.Editor
         }
 
         /// <summary>
-        /// 点击 Play 进入运行前自动自检：若当前选了真实 AB 模式（如 WebPlayMode）但包尚未打或仍是无 TypeTree 包，自动重打一份兼容 Editor 的 AB 包。
+        /// 点击 Play 进入运行前自动自检：
+        /// - 若选了 StreamingAssets 模式但尚未拷贝到 StreamingAssets，自动打包并拷入；
+        /// - 若选了 RemoteCDN 模式但尚未打包，自动打包并清理 StreamingAssets 残留及拉起本地 CDN。
         /// </summary>
         private static void OnPlayModeStateChanged(PlayModeStateChange state)
         {
             if (state != PlayModeStateChange.ExitingEditMode) return;
+            if (EditorPrefs.GetBool(FrameworkSettings.EditorSimulatePrefKey, true)) return;
 
-            var mode = (EPlayMode)EditorPrefs.GetInt(FrameworkSettings.EditorPlayModePrefKey, (int)EPlayMode.EditorSimulateMode);
-            if (mode == EPlayMode.EditorSimulateMode) return;
+            var fw = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
+            EResourceLoadSource loadSource = fw != null ? fw.LoadSource : EResourceLoadSource.RemoteCDN;
 
             var cfg = LoadSavedConfig();
             cfg.BuildTarget = EditorUserBuildSettings.activeBuildTarget;
+            ApplyLoadSourceToBuildConfig(loadSource, cfg);
 
             string outputRoot = ResolveOutputRoot(cfg.OutputRoot);
             string versionDir = Path.Combine(outputRoot, cfg.BuildTarget.ToString(), cfg.PackageName, cfg.PackageVersion);
             string reportFile = Path.Combine(versionDir, $"{cfg.PackageName}_{cfg.PackageVersion}.report");
+            string streamingCatalog = Path.Combine(AssetBundleBuilderHelper.GetStreamingAssetsRoot(), cfg.PackageName, "BuildinCatalog.bytes");
 
-            bool needAutoRebuild = !Directory.Exists(versionDir) ||
-                                   (File.Exists(reportFile) && File.ReadAllText(reportFile).Contains("\"DisableWriteTypeTree\": true"));
+            bool missingOrNoTypeTree = !Directory.Exists(versionDir) ||
+                                       (File.Exists(reportFile) && File.ReadAllText(reportFile).Contains("\"DisableWriteTypeTree\": true"));
+            bool missingStreamingCopy = loadSource != EResourceLoadSource.RemoteCDN && !File.Exists(streamingCatalog);
 
-            if (needAutoRebuild)
+            if (missingOrNoTypeTree || missingStreamingCopy)
             {
-                Debug.LogWarning($"[AssetBundleBuildTool] 检测到当前 {cfg.PackageVersion} 资源包缺失或为无 TypeTree 包（Editor 内无法直接加载），正在为您自动重打兼容 Editor 的 AB 包...");
+                Debug.LogWarning($"[AssetBundleBuildTool] 检测到当前加载源 [{loadSource}] 所需资源包尚未就绪，正在自动执行一键构建同步...");
                 cfg.StripTypeTreeReleaseOnly = false;
                 SaveConfig(cfg);
                 BuildAssetBundles(cfg);
             }
-
-            if (mode == EPlayMode.WebPlayMode && !LocalCdnServer.IsRunning)
+            else if (loadSource == EResourceLoadSource.RemoteCDN)
             {
-                var fw = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
+                CleanStreamingAssetsYooFolder(AssetBundleBuilderHelper.GetStreamingAssetsRoot(), cfg.PackageName);
+            }
+
+            if (loadSource != EResourceLoadSource.StreamingAssets && !LocalCdnServer.IsRunning)
+            {
                 string url = fw != null ? (fw.HostServerURL ?? string.Empty) : string.Empty;
                 if (string.IsNullOrEmpty(url) || url.Contains("127.0.0.1") || url.Contains("localhost") || url.Contains("your-cdn-domain.com"))
                 {
                     LocalCdnServer.Start();
                 }
+            }
+        }
+
+        /// <summary>
+        /// 统一修改资源加载源，并同步更新打包拷贝策略（StreamingAssets -> ClearAndCopyAll，RemoteCDN -> None）。
+        /// </summary>
+        public static void SetLoadSourceAndSyncBuildConfig(EResourceLoadSource loadSource, AssetBundleBuildConfig cfg = null)
+        {
+            var fw = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
+            if (fw != null && fw.LoadSource != loadSource)
+            {
+                fw.LoadSource = loadSource;
+                EditorUtility.SetDirty(fw);
+                AssetDatabase.SaveAssets();
+            }
+
+            cfg ??= LoadSavedConfig();
+            ApplyLoadSourceToBuildConfig(loadSource, cfg);
+            SaveConfig(cfg);
+        }
+
+        public static void ApplyLoadSourceToBuildConfig(EResourceLoadSource loadSource, AssetBundleBuildConfig cfg)
+        {
+            if (cfg == null) return;
+            switch (loadSource)
+            {
+                case EResourceLoadSource.StreamingAssets:
+                    cfg.BuildinFileCopyOption = EBuildinFileCopyOption.ClearAndCopyAll;
+                    break;
+                case EResourceLoadSource.RemoteCDN:
+                    cfg.BuildinFileCopyOption = EBuildinFileCopyOption.None;
+                    cfg.CleanStreamingAssetsWhenCopyNone = true;
+                    break;
+                case EResourceLoadSource.HybridTagAndCDN:
+                    cfg.BuildinFileCopyOption = EBuildinFileCopyOption.ClearAndCopyByTags;
+                    if (string.IsNullOrEmpty(cfg.BuildinFileCopyTags)) cfg.BuildinFileCopyTags = "PRELOAD";
+                    break;
             }
         }
 
@@ -190,13 +236,23 @@ namespace SimpleFramework.Editor
 
         #region 核心构建逻辑
 
-        public static SummaryInfo BuildAssetBundles(AssetBundleBuildConfig cfg)
+        public static SummaryInfo BuildAssetBundles(AssetBundleBuildConfig cfg, bool syncCopyWithLoadSource = true)
         {
             var summary = new SummaryInfo();
             if (cfg == null)
             {
                 summary.ErrorMessage = "构建配置为空";
                 return summary;
+            }
+
+            // 自动按 FrameworkSettings.LoadSource 对齐打包是否拷入 StreamingAssets（除非 CLI 显式指定了 -copyOption）
+            if (syncCopyWithLoadSource)
+            {
+                var fw = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
+                if (fw != null)
+                {
+                    ApplyLoadSourceToBuildConfig(fw.LoadSource, cfg);
+                }
             }
 
             // 1. 确保 DefaultPackage 收集器已初始化并修复可能失效的路径
@@ -305,21 +361,8 @@ namespace SimpleFramework.Editor
 
             AssetDatabase.Refresh();
 
-            // 若为 WebGL 构建，自动同步 FrameworkSettings.WebGLHasStreamingAssets 标记
-            if (cfg.BuildTarget == BuildTarget.WebGL)
-            {
-                var fwSettings = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
-                if (fwSettings != null)
-                {
-                    bool hasBuiltin = cfg.BuildinFileCopyOption != EBuildinFileCopyOption.None;
-                    if (fwSettings.WebGLHasStreamingAssets != hasBuiltin)
-                    {
-                        fwSettings.WebGLHasStreamingAssets = hasBuiltin;
-                        EditorUtility.SetDirty(fwSettings);
-                        AssetDatabase.SaveAssets();
-                    }
-                }
-            }
+            // 若当前切入了微信小游戏环境，自动将 MiniGameConfig.CompileOptions.DeleteStreamingAssets 与拷贝策略保持一致
+            SyncWeChatDeleteStreamingAssetsOption(cfg.BuildinFileCopyOption == EBuildinFileCopyOption.None);
 
             summary.Success = true;
             summary.OutputDirectory = result.OutputPackageDirectory;
@@ -505,13 +548,15 @@ namespace SimpleFramework.Editor
             string outArg = GetCmdArg("-outputRoot");
             if (!string.IsNullOrEmpty(outArg)) cfg.OutputRoot = outArg;
 
+            bool hasCustomCopyArg = false;
             string copyArg = GetCmdArg("-copyOption");
             if (!string.IsNullOrEmpty(copyArg) && Enum.TryParse(copyArg, true, out EBuildinFileCopyOption parsedCopy))
             {
                 cfg.BuildinFileCopyOption = parsedCopy;
+                hasCustomCopyArg = true;
             }
 
-            var summary = BuildAssetBundles(cfg);
+            var summary = BuildAssetBundles(cfg, syncCopyWithLoadSource: !hasCustomCopyArg);
             if (!summary.Success)
             {
                 EditorApplication.Exit(1);
@@ -528,6 +573,24 @@ namespace SimpleFramework.Editor
             if (Path.IsPathRooted(rawRoot)) return rawRoot.Replace('\\', '/');
             string projectRoot = Path.GetFullPath(Path.Combine(Application.dataPath, ".."));
             return Path.GetFullPath(Path.Combine(projectRoot, rawRoot)).Replace('\\', '/');
+        }
+
+        private static void SyncWeChatDeleteStreamingAssetsOption(bool deleteStreamingAssets)
+        {
+            string[] wxGuids = AssetDatabase.FindAssets("MiniGameConfig t:ScriptableObject");
+            if (wxGuids.Length == 0) return;
+            var wxObj = AssetDatabase.LoadAssetAtPath<ScriptableObject>(AssetDatabase.GUIDToAssetPath(wxGuids[0]));
+            if (wxObj == null) return;
+
+            using var so = new SerializedObject(wxObj);
+            var prop = so.FindProperty("CompileOptions.DeleteStreamingAssets");
+            if (prop != null && prop.boolValue != deleteStreamingAssets)
+            {
+                prop.boolValue = deleteStreamingAssets;
+                so.ApplyModifiedPropertiesWithoutUndo();
+                EditorUtility.SetDirty(wxObj);
+                AssetDatabase.SaveAssets();
+            }
         }
 
         private static void CleanStreamingAssetsYooFolder(string streamingRoot, string packageName)
