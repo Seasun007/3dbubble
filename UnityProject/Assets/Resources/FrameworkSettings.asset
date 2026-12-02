@@ -16,11 +16,14 @@ MonoBehaviour:
   EnableDebugLog: 1
   DefaultPackageName: DefaultPackage
   WebGLPlayMode: 3
+  WebGLHasStreamingAssets: 0
   MobilePlayMode: 1
-  HostServerURL: https://your-cdn-domain.com/minigame/demo/v1_0/webgl
-  FallbackHostServerURL: https://your-cdn-domain.com/minigame/demo/v1_0/webgl
+  HostServerURL: http://127.0.0.1:8080/WebGL/DefaultPackage/v1_0
+  FallbackHostServerURL: http://127.0.0.1:8080/WebGL/DefaultPackage/v1_0
   PreloadTag: PRELOAD
   AutoUnloadBundleWhenUnused: 0
   OperationMaxTimeSliceMs: 30
   DownloadingMaxNum: 10
   FailedTryAgain: 3
+  HttpTimeoutSeconds: 10
+  MaxAvatarCacheCount: 64

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
+using UnityEditor.SceneManagement;
 using UnityEngine;
 using YooAsset;
 using YooAsset.Editor;
@@ -25,15 +26,16 @@ namespace SimpleFramework.Editor
         public string PackageVersion = "v1_0";
         public string OutputRoot = "Bundles";
 
-        // 体积与构建速度核心开关
-        public bool DisableWriteTypeTree = true;
+        // 体积与构建速度核心开关（默认保留 TypeTree 以同时兼容 Editor 内直接加载 AB 测试与真机运行；极限发包可按需勾选剥离）
+        public bool StripTypeTreeReleaseOnly = false;
         public bool ReplaceAssetPathWithAddress = true;
-        public bool StripUnityVersion = true;
+        public bool StripUnityVersion = false;
         public bool EnableSharePackRule = true;
         public bool UseAssetDependencyDB = true;
         public bool ClearBuildCache = false;
         public bool VerifyBuildingResult = true;
         public bool CleanStreamingAssetsWhenCopyNone = true;
+        public bool PreventOverwriteExistingVersion = false;
 
         // CDN 与出包联动
         public string CdnBaseUrl = "https://your-cdn-domain.com/minigame/demo";
@@ -44,8 +46,7 @@ namespace SimpleFramework.Editor
         {
             string baseClean = (CdnBaseUrl ?? string.Empty).Trim().TrimEnd('/');
             if (string.IsNullOrEmpty(baseClean)) return string.Empty;
-            string platformFolder = BuildTarget.ToString().ToLowerInvariant();
-            return $"{baseClean}/{PackageVersion}/{platformFolder}";
+            return $"{baseClean}/{BuildTarget}/{PackageName}/{PackageVersion}";
         }
 
         public static string GenerateTimestampVersion()
@@ -57,9 +58,54 @@ namespace SimpleFramework.Editor
     /// <summary>
     /// SimpleFramework 一键资源打包核心工具（支持菜单快捷键 F8、可视化窗口驱动、微信/APK/iOS 联动导出与命令行 CLI 打包）。
     /// </summary>
+    [InitializeOnLoad]
     public static class AssetBundleBuildTool
     {
         private const string PrefKeyJson = "SimpleFramework.ABBuildConfig.Json";
+
+        static AssetBundleBuildTool()
+        {
+            EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
+        }
+
+        /// <summary>
+        /// 点击 Play 进入运行前自动自检：若当前选了真实 AB 模式（如 WebPlayMode）但包尚未打或仍是无 TypeTree 包，自动重打一份兼容 Editor 的 AB 包。
+        /// </summary>
+        private static void OnPlayModeStateChanged(PlayModeStateChange state)
+        {
+            if (state != PlayModeStateChange.ExitingEditMode) return;
+
+            var mode = (EPlayMode)EditorPrefs.GetInt(FrameworkSettings.EditorPlayModePrefKey, (int)EPlayMode.EditorSimulateMode);
+            if (mode == EPlayMode.EditorSimulateMode) return;
+
+            var cfg = LoadSavedConfig();
+            cfg.BuildTarget = EditorUserBuildSettings.activeBuildTarget;
+
+            string outputRoot = ResolveOutputRoot(cfg.OutputRoot);
+            string versionDir = Path.Combine(outputRoot, cfg.BuildTarget.ToString(), cfg.PackageName, cfg.PackageVersion);
+            string reportFile = Path.Combine(versionDir, $"{cfg.PackageName}_{cfg.PackageVersion}.report");
+
+            bool needAutoRebuild = !Directory.Exists(versionDir) ||
+                                   (File.Exists(reportFile) && File.ReadAllText(reportFile).Contains("\"DisableWriteTypeTree\": true"));
+
+            if (needAutoRebuild)
+            {
+                Debug.LogWarning($"[AssetBundleBuildTool] 检测到当前 {cfg.PackageVersion} 资源包缺失或为无 TypeTree 包（Editor 内无法直接加载），正在为您自动重打兼容 Editor 的 AB 包...");
+                cfg.StripTypeTreeReleaseOnly = false;
+                SaveConfig(cfg);
+                BuildAssetBundles(cfg);
+            }
+
+            if (mode == EPlayMode.WebPlayMode && !LocalCdnServer.IsRunning)
+            {
+                var fw = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
+                string url = fw != null ? (fw.HostServerURL ?? string.Empty) : string.Empty;
+                if (string.IsNullOrEmpty(url) || url.Contains("127.0.0.1") || url.Contains("localhost") || url.Contains("your-cdn-domain.com"))
+                {
+                    LocalCdnServer.Start();
+                }
+            }
+        }
 
         public sealed class SummaryInfo
         {
@@ -126,6 +172,11 @@ namespace SimpleFramework.Editor
                 cfg.WeChatExportPath = Path.GetFullPath(Path.Combine(Application.dataPath, "../../Builds/WeChatMiniGame")).Replace('\\', '/');
             }
 
+            if (cfg.StripTypeTreeReleaseOnly && cfg.StripUnityVersion)
+            {
+                cfg.StripUnityVersion = false;
+            }
+
             return cfg;
         }
 
@@ -156,7 +207,13 @@ namespace SimpleFramework.Editor
             if (string.IsNullOrWhiteSpace(cfg.PackageName)) cfg.PackageName = "DefaultPackage";
             if (string.IsNullOrWhiteSpace(cfg.PackageVersion)) cfg.PackageVersion = AssetBundleBuildConfig.GenerateTimestampVersion();
 
-            // 2. 当选择 None 不拷贝到 StreamingAssets 时（例如微信/抖音小游戏 CDN 模式），自动清空历史残留以保证首包 data.br 最小
+            // 2. 自动保存当前未保存的场景（避免 YooAsset TaskPrepare 报 FoundUnsavedScene 中断构建）
+            if (!Application.isBatchMode)
+            {
+                EditorSceneManager.SaveOpenScenes();
+            }
+
+            // 3. 当选择 None 不拷贝到 StreamingAssets 时（例如微信/抖音小游戏 CDN 模式），自动清空历史残留以保证首包 data.br 最小
             string streamingRoot = AssetBundleBuilderHelper.GetStreamingAssetsRoot();
             if (cfg.BuildinFileCopyOption == EBuildinFileCopyOption.None && cfg.CleanStreamingAssetsWhenCopyNone)
             {
@@ -166,7 +223,7 @@ namespace SimpleFramework.Editor
             AssetDatabase.SaveAssets();
             AssetDatabase.Refresh();
 
-            // 3. 组装 YooAsset 构建管线参数
+            // 4. 组装 YooAsset 构建管线参数
             string outputRoot = ResolveOutputRoot(cfg.OutputRoot);
             IBuildPipeline pipeline;
             BuildParameters buildParameters;
@@ -182,12 +239,19 @@ namespace SimpleFramework.Editor
             }
             else
             {
+                // Unity 底层硬性限制：DisableWriteTypeTree 与 StripUnityVersion 不能同时启用
+                if (cfg.StripTypeTreeReleaseOnly && cfg.StripUnityVersion)
+                {
+                    cfg.StripUnityVersion = false;
+                    SaveConfig(cfg);
+                }
+
                 var sbp = new ScriptableBuildParameters
                 {
                     CompressOption = cfg.CompressOption,
-                    DisableWriteTypeTree = cfg.DisableWriteTypeTree,
+                    DisableWriteTypeTree = cfg.StripTypeTreeReleaseOnly,
                     ReplaceAssetPathWithAddress = cfg.ReplaceAssetPathWithAddress,
-                    StripUnityVersion = cfg.StripUnityVersion,
+                    StripUnityVersion = cfg.StripUnityVersion && !cfg.StripTypeTreeReleaseOnly,
                     WriteLinkXML = true,
                     BuiltinShadersBundleName = GetBuiltinShaderBundleName(cfg.PackageName)
                 };
@@ -211,6 +275,23 @@ namespace SimpleFramework.Editor
             buildParameters.ClearBuildCacheFiles = cfg.ClearBuildCache;
             buildParameters.UseAssetDependencyDB = cfg.UseAssetDependencyDB;
 
+            // 5. 自动检测曾因互斥参数污染导致的 64B 空包缓存：若发现则自动开启一次性 ClearBuildCacheFiles 让 YooAsset 彻底清理 BuildCache
+            string pipelineCacheDir = buildParameters.GetPipelineOutputDirectory();
+            if (Directory.Exists(pipelineCacheDir) &&
+                Directory.GetFiles(pipelineCacheDir, "*.bundle", SearchOption.TopDirectoryOnly).Any(f => new FileInfo(f).Length <= 128))
+            {
+                buildParameters.ClearBuildCacheFiles = true;
+                Debug.LogWarning("[AssetBundleBuildTool] 检测到历史异常 64B 空包缓存，本次已自动启用全量缓存清理重建。");
+            }
+
+            // 6. 若允许覆盖同名版本目录（默认开启），清理该版本号目标文件夹（保留 OutputCache 增量缓存加速！），防止报 [ErrorCode115]
+            string versionOutputDir = buildParameters.GetPackageOutputDirectory();
+            if (!cfg.PreventOverwriteExistingVersion && Directory.Exists(versionOutputDir))
+            {
+                Directory.Delete(versionOutputDir, true);
+                Debug.Log($"[AssetBundleBuildTool] 已自动清理旧同名版本输出目录（保留 OutputCache 增量缓存）: {versionOutputDir}");
+            }
+
             Debug.Log($"[AssetBundleBuildTool] 开始构建 AB -> Target: {cfg.BuildTarget}, Version: {cfg.PackageVersion}, Pipeline: {cfg.BuildPipeline}, CopyOption: {cfg.BuildinFileCopyOption}");
 
             BuildResult result = pipeline.Run(buildParameters, true);
@@ -223,6 +304,22 @@ namespace SimpleFramework.Editor
             }
 
             AssetDatabase.Refresh();
+
+            // 若为 WebGL 构建，自动同步 FrameworkSettings.WebGLHasStreamingAssets 标记
+            if (cfg.BuildTarget == BuildTarget.WebGL)
+            {
+                var fwSettings = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
+                if (fwSettings != null)
+                {
+                    bool hasBuiltin = cfg.BuildinFileCopyOption != EBuildinFileCopyOption.None;
+                    if (fwSettings.WebGLHasStreamingAssets != hasBuiltin)
+                    {
+                        fwSettings.WebGLHasStreamingAssets = hasBuiltin;
+                        EditorUtility.SetDirty(fwSettings);
+                        AssetDatabase.SaveAssets();
+                    }
+                }
+            }
 
             summary.Success = true;
             summary.OutputDirectory = result.OutputPackageDirectory;
@@ -245,10 +342,11 @@ namespace SimpleFramework.Editor
         /// <summary>
         /// 将拼接好的最终 CDN 地址同步写入 FrameworkSettings.asset 以及（若存在）微信 MiniGameConfig.asset。
         /// </summary>
-        public static void SyncCdnAndExportConfigs(AssetBundleBuildConfig cfg)
+        public static void SyncCdnAndExportConfigs(AssetBundleBuildConfig cfg, string wxDataCdnOverride = null)
         {
             if (cfg == null) return;
             string finalCdn = cfg.GetFinalCdnUrl();
+            string wxCdn = !string.IsNullOrEmpty(wxDataCdnOverride) ? wxDataCdnOverride : finalCdn;
 
             // 1. 写入 FrameworkSettings.asset
             var fwSettings = AssetDatabase.LoadAssetAtPath<FrameworkSettings>("Assets/Resources/FrameworkSettings.asset");
@@ -269,9 +367,9 @@ namespace SimpleFramework.Editor
                 if (wxConfigObj != null)
                 {
                     using var so = new SerializedObject(wxConfigObj);
-                    if (!string.IsNullOrEmpty(finalCdn))
+                    if (!string.IsNullOrEmpty(wxCdn))
                     {
-                        SetStringProperty(so, "ProjectConf.CDN", finalCdn);
+                        SetStringProperty(so, "ProjectConf.CDN", wxCdn);
                     }
 
                     if (!string.IsNullOrEmpty(cfg.WeChatExportPath))

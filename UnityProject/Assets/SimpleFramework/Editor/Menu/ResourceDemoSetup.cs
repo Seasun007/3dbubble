@@ -32,6 +32,21 @@ namespace SimpleFramework.Editor
                     AssetDatabase.LoadAssetAtPath<Sprite>(BadgePngPath) == null)
                 {
                     GenerateOrResetDemoAssets(logMessage: true);
+                    return;
+                }
+
+                // 自动修正已有 demo_beep.wav 的编码为跨端兼容 PCM（避免 WebGL 默认转 AAC 后在 Windows Editor WebPlayMode 下报 FMOD 格式不支持）
+                if (AssetImporter.GetAtPath(BeepWavPath) is AudioImporter ai &&
+                    ai.defaultSampleSettings.compressionFormat != AudioCompressionFormat.PCM)
+                {
+                    ApplyPcmAudioImporterSettings(ai);
+                    // 标记旧 WebGL v1_0 包过期，下次点 Play 自动重打最新 AB
+                    var cfg = AssetBundleBuildTool.LoadSavedConfig();
+                    string oldVerDir = Path.Combine(AssetBundleBuildTool.ResolveOutputRoot(cfg.OutputRoot), cfg.BuildTarget.ToString(), cfg.PackageName, cfg.PackageVersion);
+                    if (Directory.Exists(oldVerDir))
+                    {
+                        Directory.Delete(oldVerDir, true);
+                    }
                 }
             };
         }
@@ -174,6 +189,22 @@ namespace SimpleFramework.Editor
 
             File.WriteAllBytes(BeepWavPath, ms.ToArray());
             AssetDatabase.ImportAsset(BeepWavPath, ImportAssetOptions.ForceUpdate);
+
+            if (AssetImporter.GetAtPath(BeepWavPath) is AudioImporter audioImporter)
+            {
+                ApplyPcmAudioImporterSettings(audioImporter);
+            }
+        }
+
+        private static void ApplyPcmAudioImporterSettings(AudioImporter audioImporter)
+        {
+            audioImporter.forceToMono = true;
+            var settings = audioImporter.defaultSampleSettings;
+            settings.loadType = AudioClipLoadType.DecompressOnLoad;
+            settings.compressionFormat = AudioCompressionFormat.PCM;
+            settings.preloadAudioData = true;
+            audioImporter.defaultSampleSettings = settings;
+            audioImporter.SaveAndReimport();
         }
 
         private static void CreateDemoSpinCardPrefab()

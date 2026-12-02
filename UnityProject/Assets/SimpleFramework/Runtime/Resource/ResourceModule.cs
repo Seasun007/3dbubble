@@ -208,11 +208,32 @@ namespace SimpleFramework
                     Log.Info("[ResourceModule] 启用抖音小游戏缓存文件系统 (TiktokFileSystem)");
                     p.WebServerFileSystemParameters = TiktokFileSystemCreater.CreateFileSystemParameters("yoo", remote);
 #else
-                    Log.Info("[ResourceModule] 启用标准 WebGL 文件系统");
-                    p.WebServerFileSystemParameters = FileSystemParameters.CreateDefaultWebServerFileSystemParameters();
+                    bool hasStreamingCatalog;
+#if UNITY_EDITOR
+                    string catalogPath = $"{Application.streamingAssetsPath}/yoo/{DefaultPackageName}/BuildinCatalog.bytes";
+                    hasStreamingCatalog = System.IO.File.Exists(catalogPath);
+#else
+                    hasStreamingCatalog = settings.WebGLHasStreamingAssets;
+#endif
+                    if (hasStreamingCatalog)
+                    {
+                        Log.Info("[ResourceModule] WebPlayMode 挂载 StreamingAssets 内置文件系统");
+                        p.WebServerFileSystemParameters = FileSystemParameters.CreateDefaultWebServerFileSystemParameters();
+                    }
+
                     if (!string.IsNullOrEmpty(settings.HostServerURL))
                     {
-                        p.WebRemoteFileSystemParameters = FileSystemParameters.CreateDefaultWebRemoteFileSystemParameters(remote);
+                        Log.Info($"[ResourceModule] WebPlayMode 挂载远端 CDN 文件系统 -> {settings.HostServerURL}");
+#if UNITY_EDITOR
+                        const bool disableWebCacheInEditor = true;
+#else
+                        const bool disableWebCacheInEditor = false;
+#endif
+                        p.WebRemoteFileSystemParameters = FileSystemParameters.CreateDefaultWebRemoteFileSystemParameters(remote, disableUnityWebCache: disableWebCacheInEditor);
+                    }
+                    else if (!hasStreamingCatalog)
+                    {
+                        Log.Error("[ResourceModule] WebPlayMode 下既无 StreamingAssets 内置资源，HostServerURL 也为空！");
                     }
 #endif
                     return package.InitializeAsync(p);

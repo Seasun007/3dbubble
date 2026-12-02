@@ -47,6 +47,7 @@ UnityProject/
 3. 点击菜单 **`SimpleFramework -> 快捷运行 -> 从启动场景运行 (Ctrl+Shift+P)`** 即可直接进入游戏。
 4. 打包资源与发布：
    - 快捷键 **`F8`**（或 **`SimpleFramework -> 资源打包 -> 一键打包当前平台 AB 资源`**）一键构建当前平台 AssetBundle。
+   - 快捷键 **`F9`**（或 **`SimpleFramework -> 本地 CDN 服务 -> 打开本地静态文件服务面板`**）零依赖一键启动支持本机与局域网真机访问的静态文件服务器（自动映射 YooAsset `Bundles/` 与微信 `/wxwebgl` 首包目录）。
    - 打开 **`SimpleFramework -> 资源打包 -> 打开一键资源打包与出包面板`**，可一键切换【小游戏远端 CDN 预设】/【APK & iOS 单机整包预设】/【APK & iOS 热更首包预设】，并支持 **打包 AB + 同步 CDN 配置 + 导出微信小游戏 / 构建 APK** 全自动流水线。
 
 ---

@@ -15,11 +15,11 @@ MonoBehaviour:
   ProjectConf:
     projectName: SimpleFramework
     Appid: 
-    CDN: 
+    CDN: http://127.0.0.1:8080/wxwebgl
     assetLoadType: 0
     compressDataPackage: 1
     VideoUrl: 
-    relativeDST: ../../Builds/WeChatMiniGame
+    relativeDST: E:/WorkSpace/simpleframework/Builds/WeChatMiniGame
     DST: E:/WorkSpace/simpleframework/Builds/WeChatMiniGame
     StreamCDN: 
     bundleHashLength: 32

@@ -101,7 +101,7 @@ namespace SimpleFramework.Editor
                 _cfg.FileNameStyle = EFileNameStyle.HashName;
                 _cfg.BuildinFileCopyOption = EBuildinFileCopyOption.None;
                 _cfg.CleanStreamingAssetsWhenCopyNone = true;
-                _cfg.DisableWriteTypeTree = true;
+                _cfg.StripTypeTreeReleaseOnly = false;
                 SetFrameworkPlayMode(isWebGL: true, EPlayMode.WebPlayMode);
                 AssetBundleBuildTool.SaveConfig(_cfg);
             }
@@ -112,7 +112,7 @@ namespace SimpleFramework.Editor
                 _cfg.CompressOption = ECompressOption.LZ4;
                 _cfg.FileNameStyle = EFileNameStyle.HashName;
                 _cfg.BuildinFileCopyOption = EBuildinFileCopyOption.ClearAndCopyAll;
-                _cfg.DisableWriteTypeTree = true;
+                _cfg.StripTypeTreeReleaseOnly = false;
                 _cfg.PlayerOutputPath = GetDefaultPlayerOutputPath(_cfg.BuildTarget, _cfg.PackageVersion);
                 SetFrameworkPlayMode(isWebGL: false, EPlayMode.OfflinePlayMode);
                 AssetBundleBuildTool.SaveConfig(_cfg);
@@ -125,7 +125,7 @@ namespace SimpleFramework.Editor
                 _cfg.FileNameStyle = EFileNameStyle.HashName;
                 _cfg.BuildinFileCopyOption = EBuildinFileCopyOption.ClearAndCopyByTags;
                 _cfg.BuildinFileCopyTags = "PRELOAD";
-                _cfg.DisableWriteTypeTree = true;
+                _cfg.StripTypeTreeReleaseOnly = false;
                 _cfg.PlayerOutputPath = GetDefaultPlayerOutputPath(_cfg.BuildTarget, _cfg.PackageVersion);
                 SetFrameworkPlayMode(isWebGL: false, EPlayMode.HostPlayMode);
                 AssetBundleBuildTool.SaveConfig(_cfg);
@@ -211,12 +211,22 @@ namespace SimpleFramework.Editor
                 EditorGUILayout.BeginVertical("HelpBox");
                 if (_cfg.BuildPipeline == EBuildPipeline.ScriptableBuildPipeline)
                 {
-                    _cfg.DisableWriteTypeTree = EditorGUILayout.ToggleLeft("剥离 AB 内置 TypeTree（无热更强烈推荐，减小 15%~25% AB 体积并加快加载）", _cfg.DisableWriteTypeTree);
-                    _cfg.ReplaceAssetPathWithAddress = EditorGUILayout.ToggleLeft("使用短 Address 替代完整资产路径（降低运行时清单内存）", _cfg.ReplaceAssetPathWithAddress);
-                    _cfg.StripUnityVersion = EditorGUILayout.ToggleLeft("剥离 Bundle 文件头引擎版本字符串", _cfg.StripUnityVersion);
+                    _cfg.ReplaceAssetPathWithAddress = EditorGUILayout.ToggleLeft("使用短 Address 替代完整资产路径（推荐开启，降低运行时清单内存）", _cfg.ReplaceAssetPathWithAddress);
+                    _cfg.StripTypeTreeReleaseOnly = EditorGUILayout.ToggleLeft("剥离 AB 内置 TypeTree（注意：开启后仅真机/微信工具可加载，Unity 编辑器内无法直接加载该 AB！）", _cfg.StripTypeTreeReleaseOnly);
+                    if (_cfg.StripTypeTreeReleaseOnly && _cfg.StripUnityVersion)
+                    {
+                        _cfg.StripUnityVersion = false;
+                    }
+
+                    using (new EditorGUI.DisabledScope(_cfg.StripTypeTreeReleaseOnly))
+                    {
+                        _cfg.StripUnityVersion = EditorGUILayout.ToggleLeft("剥离 Bundle 头引擎版本号（与剥离 TypeTree 互斥）", _cfg.StripUnityVersion);
+                    }
                 }
                 _cfg.EnableSharePackRule = EditorGUILayout.ToggleLeft("开启公共引用资源自动抽包（防止同一张贴图重复打进多个界面 AB）", _cfg.EnableSharePackRule);
                 _cfg.UseAssetDependencyDB = EditorGUILayout.ToggleLeft("启用资源依赖缓存数据库（大幅提升二次构建收集速度）", _cfg.UseAssetDependencyDB);
+                bool allowOverwrite = EditorGUILayout.ToggleLeft("允许覆盖已有同名版本目录（开发期免改版本号反复打包，仍保留 OutputCache 增量加速）", !_cfg.PreventOverwriteExistingVersion);
+                _cfg.PreventOverwriteExistingVersion = !allowOverwrite;
                 _cfg.ClearBuildCache = EditorGUILayout.ToggleLeft("清空历史缓存全量重建（日常勾选关闭走极速增量构建）", _cfg.ClearBuildCache);
                 EditorGUILayout.EndVertical();
             }
@@ -225,11 +235,33 @@ namespace SimpleFramework.Editor
 
         private void DrawCdnAndMiniGameSection()
         {
-            _foldoutCdn = EditorGUILayout.BeginFoldoutHeaderGroup(_foldoutCdn, "远端 CDN 联动与微信小游戏导出配置");
+            _foldoutCdn = EditorGUILayout.BeginFoldoutHeaderGroup(_foldoutCdn, "远端 / 本地测试 CDN 联动与微信小游戏导出配置");
             if (_foldoutCdn)
             {
                 EditorGUILayout.BeginVertical("HelpBox");
-                EditorGUILayout.LabelField("CDN 基础根地址（不含版本号与平台后缀）：");
+
+                // 内嵌本地静态 CDN 快捷栏
+                EditorGUILayout.BeginHorizontal();
+                var richLabel = new GUIStyle(EditorStyles.miniBoldLabel) { richText = true };
+                string localState = LocalCdnServer.IsRunning
+                    ? $"<color=#2ECC71>● 本地 CDN 运行中 ({LocalCdnServer.GetBaseUrl()})</color>"
+                    : "<color=#95A5A6>○ 本地静态测试 CDN 未启动</color>";
+                EditorGUILayout.LabelField(localState, richLabel);
+
+                if (GUILayout.Button("一键启用本地测试 CDN", GUILayout.Width(142), GUILayout.Height(22)))
+                {
+                    LocalCdnServerWindow.SyncAndStartWithBuildConfig(_cfg);
+                    GUI.FocusControl(null);
+                    ShowNotification(new GUIContent("已启动本地 CDN 并自动填入配置！"));
+                }
+                if (GUILayout.Button("监控面板", GUILayout.Width(68), GUILayout.Height(22)))
+                {
+                    LocalCdnServerWindow.ShowWindow();
+                }
+                EditorGUILayout.EndHorizontal();
+                EditorGUILayout.Space(4);
+
+                EditorGUILayout.LabelField("CDN 基础根地址（不含平台、包名与版本号后缀）：");
                 _cfg.CdnBaseUrl = EditorGUILayout.TextField(_cfg.CdnBaseUrl);
 
                 string finalCdn = _cfg.GetFinalCdnUrl();
@@ -243,7 +275,7 @@ namespace SimpleFramework.Editor
                 if (GUILayout.Button("同步至配置", GUILayout.Width(84), GUILayout.Height(26)))
                 {
                     AssetBundleBuildTool.SaveConfig(_cfg);
-                    AssetBundleBuildTool.SyncCdnAndExportConfigs(_cfg);
+                    SyncConfigsWithSmartWxCdn();
                     ShowNotification(new GUIContent("已写入 FrameworkSettings / 微信配置"));
                 }
                 EditorGUILayout.EndHorizontal();
@@ -336,12 +368,18 @@ namespace SimpleFramework.Editor
                                 "开始构建", "取消"))
                         {
                             AssetBundleBuildTool.SaveConfig(_cfg);
-                            AssetBundleBuildTool.SyncCdnAndExportConfigs(_cfg);
+                            SyncConfigsWithSmartWxCdn();
                             var res = RunBuildABAndRecordSummary(revealFolder: false);
                             if (res.Success)
                             {
                                 if (AssetBundleBuildTool.TriggerWeChatExport(_cfg.WeChatExportPath))
                                 {
+                                    // 若本地 CDN 正在运行，确保微信导出目录的 /wxwebgl 虚拟挂载实时对齐
+                                    if (LocalCdnServer.IsRunning && !string.IsNullOrEmpty(_cfg.WeChatExportPath))
+                                    {
+                                        string wxWebgl = Path.Combine(Path.GetFullPath(_cfg.WeChatExportPath), "webgl").Replace('\\', '/');
+                                        LocalCdnServer.Start(LocalCdnServer.ActivePort, LocalCdnServer.SavedRootDir, wxWebgl, silentResume: true);
+                                    }
                                     EditorUtility.RevealInFinder(_cfg.WeChatExportPath);
                                 }
                             }
@@ -382,6 +420,15 @@ namespace SimpleFramework.Editor
                 EditorApplication.ExecuteMenuItem("YooAsset/AssetBundle Builder");
             }
             EditorGUILayout.EndHorizontal();
+        }
+
+        private void SyncConfigsWithSmartWxCdn()
+        {
+            string baseClean = (_cfg.CdnBaseUrl ?? string.Empty).Trim().TrimEnd('/');
+            bool isUsingLocalServer = LocalCdnServer.IsRunning &&
+                                      baseClean.Equals(LocalCdnServer.GetBaseUrl(), System.StringComparison.OrdinalIgnoreCase);
+            string wxOverride = isUsingLocalServer ? LocalCdnServer.GetWxWebglUrl() : null;
+            AssetBundleBuildTool.SyncCdnAndExportConfigs(_cfg, wxDataCdnOverride: wxOverride);
         }
 
         private AssetBundleBuildTool.SummaryInfo RunBuildABAndRecordSummary(bool revealFolder)

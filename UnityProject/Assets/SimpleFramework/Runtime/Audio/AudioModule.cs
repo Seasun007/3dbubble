@@ -260,6 +260,9 @@ namespace SimpleFramework
             }
 
             _currentMusicClip = clip;
+#if UNITY_EDITOR
+            if (!EnsureEditorCanPlayClip(clip, location)) return;
+#endif
             _musicSource.clip = clip;
             _musicSource.loop = loop;
             _musicSource.mute = !_musicEnable;
@@ -280,6 +283,9 @@ namespace SimpleFramework
             bool enabled = channel == AudioChannel.UISound ? _uiSoundEnable : _soundEnable;
             if (!enabled) return;
 
+#if UNITY_EDITOR
+            if (!EnsureEditorCanPlayClip(clip, location)) return;
+#endif
             var source = _freeSources.Count > 0 ? _freeSources.Pop() : _audioRoot.AddComponent<AudioSource>();
             source.playOnAwake = false;
             source.loop = false;
@@ -308,5 +314,20 @@ namespace SimpleFramework
                 item.Source.volume = Mathf.Clamp01((isUi ? _uiSoundVolume : _soundVolume) * item.VolumeScale);
             }
         }
+
+#if UNITY_EDITOR
+        private static bool EnsureEditorCanPlayClip(AudioClip clip, string location)
+        {
+            if (clip == null) return false;
+            if (clip.loadState == AudioDataLoadState.Loaded) return true;
+            if (clip.loadState == AudioDataLoadState.Unloaded && clip.LoadAudioData() && clip.loadState != AudioDataLoadState.Failed)
+            {
+                return true;
+            }
+
+            Log.Warning($"[AudioModule] 跳过在桌面编辑器内解码 WebGL 专用 AAC 音频 \"{location}\"（浏览器/微信真机正常播放；短音效可在 AudioImporter 设为 PCM）。");
+            return false;
+        }
+#endif
     }
 }

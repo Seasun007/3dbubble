@@ -22,6 +22,9 @@ namespace SimpleFramework
         [Tooltip("WebGL / 微信 / 抖音小游戏真机运行模式（默认 WebPlayMode）")]
         public EPlayMode WebGLPlayMode = EPlayMode.WebPlayMode;
 
+        [Tooltip("普通网页 H5 WebGL 模式下是否包含 StreamingAssets 内置资源（纯远端 CDN 模式保持 false，由打包工具自动维护）")]
+        public bool WebGLHasStreamingAssets = false;
+
         [Tooltip("Android APK / iOS / PC 真机运行模式（整包单机选 OfflinePlayMode，CDN 热更选 HostPlayMode）")]
         public EPlayMode MobilePlayMode = EPlayMode.OfflinePlayMode;
 
