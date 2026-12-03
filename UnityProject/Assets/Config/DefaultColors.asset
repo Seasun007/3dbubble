@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: ff974665ae1974f4c96ea12effb21b40, type: 3}
+  m_Name: DefaultColors
+  m_EditorClassIdentifier: 
+  colors:
+  - colorName: 
+    material: {fileID: 2100000, guid: 93196a1ec4c27a54a94433303e69aa8b, type: 2}
+  - colorName: 
+    material: {fileID: 2100000, guid: b38e524dcc881c645be949117a6b7acd, type: 2}
+  - colorName: 
+    material: {fileID: 2100000, guid: fecea2d59b10896488d39e31f1adacbb, type: 2}
+  - colorName: 
+    material: {fileID: 2100000, guid: 099bb5de57fbd4b4d973d276372cbb6a, type: 2}
+  - colorName: 
+    material: {fileID: 2100000, guid: 7b8d52c1190af1a499626907eba57d67, type: 2}
+  - colorName: 
+    material: {fileID: 2100000, guid: 9419b7d4193ac26469cd87de794aa69f, type: 2}
