@@ -17,6 +17,7 @@ namespace HexBubble
         private bool launched, resolved;
         private Collider[] overlapResults = new Collider[16];
 
+        [SerializeField] private float maxSubstepDistance = 0.05f;
         private void Awake()
         {
             ballView = GetComponent<BallView>();
@@ -35,6 +36,7 @@ namespace HexBubble
             matchManager = manager;
             speed = projectileSpeed;
             collisionRadius = radius;
+            collisionRadius *= transform.localScale.x; 
             ballLayers = layers;
             minX = wallMinX;
             maxX = wallMaxX;
@@ -77,16 +79,56 @@ namespace HexBubble
             }
 
             float stepDistance = speed * Time.fixedDeltaTime;
-            BallFlightSolver.Step(ref planePosition, ref planeDirection, stepDistance, minX, maxX, true, maxBounceCount, ref bounceCount);
-            travelled += stepDistance;
-            transform.position = planeController.PlaneToWorld(planePosition);
 
-            CheckBallCollision();
+            // 将每帧移动拆成小段，避免高速运动穿过球阵
+            int substeps = Mathf.Max(
+                1,
+                Mathf.CeilToInt(stepDistance / maxSubstepDistance)
+            );
+
+            float substepDistance = stepDistance / substeps;
+
+            for (int i = 0; i < substeps; i++)
+            {
+                Vector2 previousPosition = planePosition;
+
+                BallFlightSolver.Step(
+                    ref planePosition,
+                    ref planeDirection,
+                    substepDistance,
+                    minX + collisionRadius,
+                    maxX - collisionRadius,
+                    true,
+                    maxBounceCount,
+                    ref bounceCount
+                );
+
+                Vector3 previousWorld =
+                    planeController.PlaneToWorld(previousPosition);
+
+                Vector3 nextWorld =
+                    planeController.PlaneToWorld(planePosition);
+
+                Vector3 movement = nextWorld - previousWorld;
+                float distance = movement.magnitude;
+
+                if (distance > 0.00001f &&
+                    CheckBallCollision(previousWorld, movement / distance, distance))
+                {
+                    return;
+                }
+
+                transform.position = nextWorld;
+                travelled += substepDistance;
+            }
 
             if (travelled >= maxTravelDistance)
             {
                 resolved = true;
-                if (launcher != null) launcher.OnProjectileMiss();
+
+                if (launcher != null)
+                    launcher.OnProjectileMiss();
+
                 ReturnToPool();
             }
         }
@@ -105,28 +147,66 @@ namespace HexBubble
             }
         }
 
-        private void CheckBallCollision()
+        private bool CheckBallCollision(
+     Vector3 origin,
+     Vector3 direction,
+     float distance)
         {
-            int count = Physics.OverlapSphereNonAlloc(transform.position, collisionRadius, overlapResults, ballLayers, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < count; i++)
+            RaycastHit[] hits = Physics.SphereCastAll(
+                origin,
+                collisionRadius,
+                direction,
+                distance,
+                ballLayers,
+                QueryTriggerInteraction.Ignore
+            );
+
+            BallView nearestBall = null;
+            float nearestDistance = float.MaxValue;
+
+            foreach (RaycastHit hit in hits)
             {
-                Collider other = overlapResults[i];
-                if (other == null || other.transform == transform || other.transform.IsChildOf(transform)) continue;
-                BallView hitBall = other.GetComponentInParent<BallView>();
-                if (hitBall == null || hitBall == ballView || !hitBall.HasGridPosition) continue;
+                if (hit.collider == null)
+                    continue;
 
-                resolved = true;
-                launched = false;
-                GetComponent<Collider>().enabled = true;
+                BallView hitBall =
+                    hit.collider.GetComponentInParent<BallView>();
 
-                // ★ 球的去留交给 matchManager（吸附 / 消除 / 回收都由它决定）
-                if (matchManager != null)
-                    matchManager.HandleProjectileHit(ballView, hitBall);
+                if (hitBall == null ||
+                    hitBall == ballView ||
+                    !hitBall.HasGridPosition)
+                {
+                    continue;
+                }
 
-                // ★ 只停住自己，不回收球，也不重复调 OnRoundResolved
-                StopProjectile();
-                return;
+                if (hit.distance < nearestDistance)
+                {
+                    nearestDistance = hit.distance;
+                    nearestBall = hitBall;
+                }
             }
+
+            if (nearestBall == null)
+                return false;
+
+            // 停在真正的碰撞位置
+            transform.position =
+                origin + direction * nearestDistance;
+
+            resolved = true;
+            launched = false;
+
+            Collider projectileCollider = GetComponent<Collider>();
+
+            if (projectileCollider != null)
+                projectileCollider.enabled = true;
+
+            if (matchManager != null)
+                matchManager.HandleProjectileHit(ballView, nearestBall);
+
+            StopProjectile();
+
+            return true;
         }
     }
 }

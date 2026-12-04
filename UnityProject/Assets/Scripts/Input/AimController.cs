@@ -1,3 +1,4 @@
+
 using UnityEngine;
 using UnityEngine.EventSystems;
 
@@ -5,38 +6,61 @@ namespace HexBubble
 {
     public class AimController : MonoBehaviour
     {
+        [Header("References")]
         [SerializeField] private Camera inputCamera;
         [SerializeField] private AimPlaneController planeController;
         [SerializeField] private BallLauncher launcher;
         [SerializeField] private TrajectoryPredictor predictor;
         [SerializeField] private Transform launcherMuzzle;
+
+        [Header("Aim Settings")]
         [SerializeField] private float minimumAimDistance = 0.15f;
+
+        // 最大允许瞄准角度，以正上方为 0°
+        [SerializeField] private float maxAimAngle = 60f;
 
         private bool aiming;
         private int activeFingerId = -1;
         private Vector2 currentDirection;
-        private int selectedBallIndex = -1; // ★ 记录当前选中的球
 
-        private void Awake() { if (inputCamera == null) inputCamera = Camera.main; }
+        // 区分是“点击切换”还是“拖拽瞄准”
+        private bool isClickingBall = false;
+        private Vector2 pointerDownPos;
+
+        private void Awake()
+        {
+            if (inputCamera == null)
+                inputCamera = Camera.main;
+        }
 
         private void Update()
         {
-            if (Input.touchCount > 0) { HandleTouch(); return; }
+            if (Input.touchCount > 0)
+            {
+                HandleTouch();
+                return;
+            }
+
             HandleMouse();
         }
 
         private void HandleMouse()
         {
-            if (Input.GetMouseButtonDown(0)) 
-            { 
-                if (IsPointerOverUI(-1)) return; 
+            if (Input.GetMouseButtonDown(0))
+            {
+                if (IsPointerOverUI(-1)) return;
 
-                // ★ 尝试判断点击的是哪颗球，如果没点到球，默认选中第一颗
-                int clickedIdx = launcher.GetClickedBallIndex(Input.mousePosition);
-                BeginAim(Input.mousePosition, clickedIdx >= 0 ? clickedIdx : 0); 
+                ProcessPointerDown(Input.mousePosition);
             }
-            if (aiming && Input.GetMouseButton(0)) UpdateAim(Input.mousePosition);
-            if (aiming && Input.GetMouseButtonUp(0)) ReleaseAim();
+            else if (Input.GetMouseButton(0))
+            {
+                if (aiming)
+                    UpdateAim(Input.mousePosition);
+            }
+            else if (Input.GetMouseButtonUp(0))
+            {
+                ProcessPointerUp(Input.mousePosition);
+            }
         }
 
         private void HandleTouch()
@@ -44,73 +68,174 @@ namespace HexBubble
             for (int i = 0; i < Input.touchCount; i++)
             {
                 Touch touch = Input.GetTouch(i);
+
                 if (touch.phase == TouchPhase.Began)
                 {
-                    if (!aiming && !IsPointerOverUI(touch.fingerId)) 
-                    { 
-                        activeFingerId = touch.fingerId; 
-                        int clickedIdx = launcher.GetClickedBallIndex(touch.position);
-                        BeginAim(touch.position, clickedIdx >= 0 ? clickedIdx : 0); 
+                    if (!aiming && !isClickingBall &&
+                        !IsPointerOverUI(touch.fingerId))
+                    {
+                        activeFingerId = touch.fingerId;
+                        ProcessPointerDown(touch.position);
                     }
                 }
-                else if (aiming && touch.fingerId == activeFingerId)
+                else if (touch.fingerId == activeFingerId)
                 {
-                    if (touch.phase == TouchPhase.Moved || touch.phase == TouchPhase.Stationary) UpdateAim(touch.position);
-                    else if (touch.phase == TouchPhase.Ended || touch.phase == TouchPhase.Canceled) ReleaseAim();
+                    if (touch.phase == TouchPhase.Moved ||
+                        touch.phase == TouchPhase.Stationary)
+                    {
+                        if (aiming)
+                            UpdateAim(touch.position);
+                    }
+                    else if (touch.phase == TouchPhase.Ended ||
+                             touch.phase == TouchPhase.Canceled)
+                    {
+                        ProcessPointerUp(touch.position);
+                    }
                 }
             }
         }
 
-        private bool IsPointerOverUI(int fingerId)
+        // 按下时的处理
+        private void ProcessPointerDown(Vector2 screenPos)
         {
-            if (EventSystem.current == null) return false;
-            return fingerId >= 0 ? EventSystem.current.IsPointerOverGameObject(fingerId) : EventSystem.current.IsPointerOverGameObject();
+            pointerDownPos = screenPos;
+
+            // 1. 点到主球或备选球，不进入瞄准
+            if (launcher.IsPointerOnMainBall(screenPos) ||
+                launcher.IsPointerOnBackupBall(screenPos))
+            {
+                isClickingBall = true;
+                return;
+            }
+
+            // 2. 判断是否点在发射点前方
+            if (!planeController.TryGetPlanePoint(
+                    screenPos, out Vector2 pointerPoint))
+                return;
+
+            Vector2 muzzlePoint =
+                planeController.WorldToPlane(
+                    launcher.GetLaunchWorldPosition());
+
+            // 点击位置在发射口下方，忽略
+            if (pointerPoint.y < muzzlePoint.y)
+                return;
+
+            // 3. 开始瞄准
+            if (launcher.CanShoot)
+            {
+                aiming = true;
+                currentDirection = Vector2.zero;
+
+                UpdateAim(screenPos);
+            }
         }
 
-        private void BeginAim(Vector2 screenPosition, int ballIndex)
+        // 抬起时的处理
+        private void ProcessPointerUp(Vector2 screenPos)
         {
-            if (launcher == null || launcherMuzzle == null || !launcher.CanShoot) return;
-            aiming = true; 
-            selectedBallIndex = ballIndex; // 锁定选择
-            UpdateAim(screenPosition);
-        }
+            // 如果刚才是点球动作
+            if (isClickingBall)
+            {
+                float dragDist =
+                    Vector2.Distance(screenPos, pointerDownPos);
 
-        private void UpdateAim(Vector2 screenPosition)
-{
-    if (!planeController.TryGetPlanePoint(screenPosition, out Vector2 pointerPoint)) return;
-    
-    Vector2 muzzlePoint = planeController.WorldToPlane(launcherMuzzle.position);
-    Vector2 direction = pointerPoint - muzzlePoint;
+                if (dragDist < 50f)
+                {
+                    if (launcher.IsPointerOnMainBall(screenPos) ||
+                        launcher.IsPointerOnBackupBall(screenPos))
+                    {
+                        launcher.SwapQueue();
+                    }
+                }
 
-    // ★ 核心限制：只允许向前（向上）发射！
-    // 如果算出来的方向是向下的（Y < 0），强制把它拉平
-    if (direction.y < 0f)
-    {
-        direction.y = 0f; // 强制水平
-    }
+                isClickingBall = false;
+                activeFingerId = -1;
+                return;
+            }
 
-    // 如果方向向量太小，直接忽略
-    if (direction.sqrMagnitude < minimumAimDistance * minimumAimDistance) return;
+            // 如果瞄准仍然有效，松手发射
+            if (aiming)
+            {
+                aiming = false;
 
-    currentDirection = direction.normalized;
-    
-    // 更新预测线
-    if (predictor != null) predictor.Show(muzzlePoint, currentDirection);
-}
+                if (predictor != null)
+                    predictor.Hide();
 
-        private void ReleaseAim()
-        {
-            if (!aiming) return;
-            aiming = false;
-            if (predictor != null) predictor.Hide();
+                if (currentDirection.sqrMagnitude > 0.0001f)
+                {
+                    launcher.TryShoot(0, currentDirection);
+                }
+            }
 
-            // ★ 发射选中的那颗球
-            if (currentDirection.sqrMagnitude > 0.0001f && selectedBallIndex >= 0) 
-                launcher.TryShoot(selectedBallIndex, currentDirection);
-            
             currentDirection = Vector2.zero;
             activeFingerId = -1;
-            selectedBallIndex = -1;
+        }
+
+        // 更新瞄准方向
+        private void UpdateAim(Vector2 screenPosition)
+        {
+            if (!planeController.TryGetPlanePoint(
+                    screenPosition, out Vector2 pointerPoint))
+                return;
+
+            Vector2 launchPoint =
+                planeController.WorldToPlane(
+                    launcher.GetLaunchWorldPosition());
+
+            Vector2 direction = pointerPoint - launchPoint;
+
+            // 太靠近发射点，不形成有效瞄准
+            if (direction.sqrMagnitude <
+                minimumAimDistance * minimumAimDistance)
+                return;
+
+            direction.Normalize();
+
+            // 计算与正上方之间的夹角
+            float angle = Vector2.Angle(
+                Vector2.up,
+                direction
+            );
+
+            // 超出允许角度，取消整个瞄准过程
+            if (angle > maxAimAngle)
+            {
+                CancelAim();
+                return;
+            }
+
+            currentDirection = direction;
+
+            // 显示预测轨迹
+            if (predictor != null)
+            {
+                predictor.Show(
+                    launchPoint,
+                    currentDirection,
+                    launcher.GetProjectileCollisionRadius()
+                );
+            }
+        }
+
+        // 取消瞄准
+        private void CancelAim()
+        {
+            aiming = false;
+            currentDirection = Vector2.zero;
+
+            if (predictor != null)
+                predictor.Hide();
+        }
+
+        private bool IsPointerOverUI(int fingerId)
+        {
+            if (EventSystem.current == null)
+                return false;
+
+            return fingerId >= 0
+                ? EventSystem.current.IsPointerOverGameObject(fingerId)
+                : EventSystem.current.IsPointerOverGameObject();
         }
     }
 }

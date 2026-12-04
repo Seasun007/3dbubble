@@ -33,6 +33,8 @@ namespace HexBubble
             if (ball == null || !IsInside(position) || GetBall(position) != null) return false;
 
             cells[position.Row, position.Col] = ball;
+            // ★ 新增：吸附进网格时，强制恢复为正常大小
+    ball.transform.localScale = Vector3.one * 1.0f; // 假设 1.0 是正常大小
             ball.transform.position = layout != null ? layout.GetWorldPosition(position) : transform.position;
             ball.SetGridPosition(position);
 

@@ -71,6 +71,7 @@ namespace HexBubble
                 mat = colorConfig.colors[colorIndex].material;
 
             view.Initialize(colorIndex, mat);
+            view.transform.localScale = Vector3.one; // 恢复默认大小
             return view;
         }
 
@@ -104,6 +105,7 @@ namespace HexBubble
 
             view.gameObject.SetActive(false);
             view.transform.SetParent(inactiveRoot, false);
+            view.transform.localScale = Vector3.one; // 恢复默认大小
             pool.Enqueue(view);
         }
     }
