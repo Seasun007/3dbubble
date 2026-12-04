@@ -14,6 +14,7 @@ GameObject:
   - component: {fileID: 7066118347322378923}
   - component: {fileID: 1600754953445300811}
   - component: {fileID: 6195018744733812838}
+  - component: {fileID: 4178614736310318853}
   m_Layer: 6
   m_Name: Blue
   m_TagString: Untagged
@@ -93,7 +94,7 @@ SphereCollider:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 6526311933594083922}
-  m_Material: {fileID: 0}
+  m_Material: {fileID: 13400000, guid: 0e4ab44d604d6624bb1f7871c4f28615, type: 2}
   m_IncludeLayers:
     serializedVersion: 2
     m_Bits: 0
@@ -131,9 +132,9 @@ Rigidbody:
   m_ImplicitTensor: 1
   m_UseGravity: 0
   m_IsKinematic: 1
-  m_Interpolate: 0
+  m_Interpolate: 1
   m_Constraints: 0
-  m_CollisionDetection: 0
+  m_CollisionDetection: 2
 --- !u!114 &6195018744733812838
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -147,3 +148,26 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   targetRenderer: {fileID: 7164287028194655102}
+--- !u!114 &4178614736310318853
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6526311933594083922}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 3a0ec2e92173b7143a8c140202a6e0ab, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  gridLayout: {fileID: 0}
+  popDistance: 3
+  popDuration: 0.2
+  popStayDuration: 0.5
+  maxFallLifeTime: 15
+  stuckDuration: 8
+  stuckVelocityThreshold: 0.08
+  stuckAngularThreshold: 0.08
+  collisionMode: 2
+  interpolation: 1
+  angularDragValue: 0.05
