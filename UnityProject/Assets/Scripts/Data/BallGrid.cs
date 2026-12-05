@@ -1,4 +1,5 @@
 
+using System.Collections;
 using UnityEngine;
 
 namespace HexBubble
@@ -11,6 +12,22 @@ namespace HexBubble
         [SerializeField]
         private HexGridLayout layout;
 
+        [SerializeField]
+        private BallDetachManager detachManager;
+
+        [Header("球阵平滑移动设置")]
+        [SerializeField, Min(0.01f)]
+        private float shiftDuration = 0.3f;
+
+        [SerializeField]
+        private AnimationCurve shiftCurve =
+            AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
+
+        private bool forwardShiftRequestQueued;
+        private bool isShifting;
+
+        private Vector3 targetLocalOrigin;
+
         private BallView[,] cells;
 
         public int RowCount => rowCount;
@@ -20,6 +37,12 @@ namespace HexBubble
         {
             if (layout == null)
                 layout = GetComponent<HexGridLayout>();
+
+            if (detachManager == null)
+                detachManager = FindObjectOfType<BallDetachManager>();
+
+            if (layout != null)
+                targetLocalOrigin = layout.LocalOrigin;
         }
 
         public void InitializeDimensions(int rows, int cols)
@@ -33,7 +56,13 @@ namespace HexBubble
                 layout = GetComponent<HexGridLayout>();
 
             if (layout != null)
+            {
                 layout.ResetShift();
+                targetLocalOrigin = layout.LocalOrigin;
+            }
+
+            isShifting = false;
+            forwardShiftRequestQueued = false;
         }
 
         public bool IsInside(GridPosition pos)
@@ -55,6 +84,37 @@ namespace HexBubble
         {
             return IsInside(pos) &&
                    GetBall(pos) == null;
+        }
+
+        // 新增：检查当前逻辑网格是否为空
+        public bool IsEmptyAtTargetLayout(GridPosition pos)
+        {
+            return IsInside(pos) &&
+                   cells[pos.Row, pos.Col] == null;
+        }
+
+        // 新增：模拟后退若干行后，判断指定位置是否为空
+        public bool IsEmptyAfterBackwardShifts(
+            GridPosition pos,
+            int additionalBackwardRows)
+        {
+            int futureRowCount =
+                rowCount + additionalBackwardRows;
+
+            if (pos.Row < 0 ||
+                pos.Row >= futureRowCount ||
+                pos.Col < 0 ||
+                pos.Col >= columnCount)
+            {
+                return false;
+            }
+
+            // 新增出来的行没有球
+            if (pos.Row >= rowCount)
+                return true;
+
+            // 原有行的数据不会改变
+            return cells[pos.Row, pos.Col] == null;
         }
 
         public bool TryPlaceBall(
@@ -79,8 +139,12 @@ namespace HexBubble
 
             if (ball.Body != null)
             {
-                ball.Body.velocity = Vector3.zero;
-                ball.Body.angularVelocity = Vector3.zero;
+                if (!ball.Body.isKinematic)
+                {
+                    ball.Body.velocity = Vector3.zero;
+                    ball.Body.angularVelocity = Vector3.zero;
+                }
+
                 ball.Body.useGravity = false;
                 ball.Body.isKinematic = true;
             }
@@ -139,7 +203,65 @@ namespace HexBubble
                 : transform.position;
         }
 
-        // 根据固定世界位置寻找最近的网格单元
+        // 新增：按照最终目标布局获取世界位置
+        public Vector3 GetTargetWorldPosition(
+            GridPosition pos,
+            int additionalBackwardRows = 0)
+        {
+            if (layout == null)
+                return transform.position;
+
+            Vector3 origin = targetLocalOrigin;
+
+            origin.y +=
+                layout.VerticalSpacing * additionalBackwardRows;
+
+            return layout.GetWorldPositionAtOrigin(
+                pos,
+                origin
+            );
+        }
+
+        // 新增：按照最终目标布局寻找最近网格
+        public GridPosition FindNearestGridPositionAtTargetLayout(
+            Vector3 worldPosition,
+            int additionalBackwardRows = 0)
+        {
+            GridPosition best =
+                new GridPosition(-1, -1);
+
+            float bestSqrDistance = float.MaxValue;
+
+            int futureRowCount =
+                rowCount + additionalBackwardRows;
+
+            for (int r = 0; r < futureRowCount; r++)
+            {
+                for (int c = 0; c < columnCount; c++)
+                {
+                    GridPosition candidate =
+                        new GridPosition(r, c);
+
+                    Vector3 candidateWorld =
+                        GetTargetWorldPosition(
+                            candidate,
+                            additionalBackwardRows
+                        );
+
+                    float sqrDistance =
+                        (candidateWorld - worldPosition).sqrMagnitude;
+
+                    if (sqrDistance < bestSqrDistance)
+                    {
+                        bestSqrDistance = sqrDistance;
+                        best = candidate;
+                    }
+                }
+            }
+
+            return best;
+        }
+
         public GridPosition FindNearestGridPosition(
             Vector3 worldPosition)
         {
@@ -170,7 +292,6 @@ namespace HexBubble
             return best;
         }
 
-        // 球阵后移一行
         public void ShiftBackwardOneRow()
         {
             if (cells == null || layout == null)
@@ -190,16 +311,63 @@ namespace HexBubble
             cells = expanded;
             rowCount++;
 
-            layout.ShiftBackwardOneRow();
+            targetLocalOrigin.y += layout.VerticalSpacing;
 
             RefreshBallWorldPositions();
+
+            StartShiftAnimation();
 
             Debug.Log(
                 $"[BallGrid] 球阵后移一行，当前行数={rowCount}"
             );
         }
 
-        // 检查靠近发射器的一排是否为空
+        public void RequestShiftForward()
+        {
+            if (detachManager != null &&
+                detachManager.HasActiveFalls)
+            {
+                if (forwardShiftRequestQueued)
+                    return;
+
+                forwardShiftRequestQueued = true;
+
+                detachManager.RunAfterAllFallsFinished(
+                    ExecuteQueuedShiftForward
+                );
+
+                Debug.Log(
+                    "[BallGrid] 当前有掉落球，自动前移等待中"
+                );
+
+                return;
+            }
+
+            ExecuteAllPossibleForwardShifts();
+        }
+
+        private void ExecuteQueuedShiftForward()
+        {
+            forwardShiftRequestQueued = false;
+
+            ExecuteAllPossibleForwardShifts();
+        }
+
+        private void ExecuteAllPossibleForwardShifts()
+        {
+            int shiftCount = 0;
+
+            while (TryShiftForwardIfFrontRowEmpty())
+            {
+                shiftCount++;
+            }
+
+            Debug.Log(
+                $"[BallGrid] 自动前移检查完成，" +
+                $"连续前移排数={shiftCount}"
+            );
+        }
+
         public bool TryShiftForwardIfFrontRowEmpty()
         {
             if (cells == null ||
@@ -231,18 +399,77 @@ namespace HexBubble
             cells = reduced;
             rowCount--;
 
-            layout.ShiftForwardOneRow();
+            targetLocalOrigin.y -= layout.VerticalSpacing;
 
             RefreshBallWorldPositions();
 
+            StartShiftAnimation();
+
             Debug.Log(
-                $"[BallGrid] 前方空行已清除，球阵自动前移，当前行数={rowCount}"
+                $"[BallGrid] 前方空行已清除，" +
+                $"球阵自动前移，当前行数={rowCount}"
             );
 
             return true;
         }
 
-        // 根据最新布局重新设置所有网格球的位置
+        private void StartShiftAnimation()
+        {
+            if (isShifting)
+                return;
+
+            StartCoroutine(AnimateGridShift());
+        }
+
+        private IEnumerator AnimateGridShift()
+        {
+            isShifting = true;
+
+            const float epsilon = 0.00001f;
+
+            while (true)
+            {
+                Vector3 startOrigin = layout.LocalOrigin;
+                Vector3 endOrigin = targetLocalOrigin;
+
+                if ((endOrigin - startOrigin).sqrMagnitude <= epsilon)
+                    break;
+
+                float elapsed = 0f;
+                float duration = Mathf.Max(0.01f, shiftDuration);
+
+                while (elapsed < duration)
+                {
+                    if ((targetLocalOrigin - endOrigin).sqrMagnitude > epsilon)
+                        break;
+
+                    elapsed += Time.deltaTime;
+
+                    float t = Mathf.Clamp01(elapsed / duration);
+                    float smoothT = shiftCurve.Evaluate(t);
+
+                    layout.SetLocalOrigin(
+                        Vector3.Lerp(startOrigin, endOrigin, smoothT)
+                    );
+
+                    RefreshBallWorldPositions();
+
+                    yield return null;
+                }
+
+                if ((targetLocalOrigin - endOrigin).sqrMagnitude <= epsilon)
+                {
+                    layout.SetLocalOrigin(endOrigin);
+                    RefreshBallWorldPositions();
+                }
+            }
+
+            layout.SetLocalOrigin(targetLocalOrigin);
+            RefreshBallWorldPositions();
+
+            isShifting = false;
+        }
+
         private void RefreshBallWorldPositions()
         {
             if (cells == null)

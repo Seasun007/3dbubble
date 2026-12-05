@@ -274,6 +274,7 @@ MonoBehaviour:
   matchManager: {fileID: 351507238}
   grid: {fileID: 1953323900}
   pool: {fileID: 1891079611}
+  detachManager: {fileID: 0}
   maxBackwardShiftCount: 20
 --- !u!1 &31553533
 GameObject:
@@ -454,7 +455,7 @@ MonoBehaviour:
   predictor: {fileID: 31553535}
   launcherMuzzle: {fileID: 354408464}
   minimumAimDistance: 0.15
-  maxAimAngle: 70
+  maxAimAngle: 75
 --- !u!1 &120995497
 GameObject:
   m_ObjectHideFlags: 0
@@ -555,8 +556,8 @@ Transform:
   m_GameObject: {fileID: 120995497}
   serializedVersion: 2
   m_LocalRotation: {x: 0.2588191, y: -0, z: -0, w: 0.9659258}
-  m_LocalPosition: {x: -0.48, y: -0.83, z: -0.931}
-  m_LocalScale: {x: 6.775693, y: 1.5554551, z: 0.38177997}
+  m_LocalPosition: {x: -0.48, y: -0.6, z: -1.33}
+  m_LocalScale: {x: 6.775693, y: 1.5554551, z: 1.0863087}
   m_ConstrainProportionsScale: 0
   m_Children: []
   m_Father: {fileID: 851962796}
@@ -725,6 +726,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   fallingBallRoot: {fileID: 604380556}
   ballPool: {fileID: 1891079611}
+  batchInterval: 0.12
 --- !u!114 &351507238
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -1070,6 +1072,9 @@ MonoBehaviour:
   mainBallScale: 1
   backupBallScale: 0.5
   backupBallOffset: {x: 0.8, y: -0.5, z: 0}
+  queueAnimationDuration: 0.3
+  queueArcHeightMultiplier: 0.25
+  queueArcDirection: {x: 0, y: 1, z: 0}
   launchHeightOffset: 0.5
 --- !u!1 &848157187
 GameObject:
@@ -2217,6 +2222,7 @@ MonoBehaviour:
   prefab: {fileID: 6195018744733812838, guid: d8e3c05b2d762df4eaf0211ba195b25f, type: 3}
   inactiveRoot: {fileID: 1891079612}
   colorConfig: {fileID: 11400000, guid: de9988abccee0794e91816be52e933b2, type: 2}
+  detachManager: {fileID: 0}
 --- !u!4 &1891079612
 Transform:
   m_ObjectHideFlags: 0
@@ -2293,6 +2299,32 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   layout: {fileID: 1953323899}
+  detachManager: {fileID: 0}
+  shiftDuration: 0.3
+  shiftCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
 --- !u!1 &1975798735
 GameObject:
   m_ObjectHideFlags: 0

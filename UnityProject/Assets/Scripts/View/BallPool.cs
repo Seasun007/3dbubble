@@ -1,3 +1,4 @@
+
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -8,25 +9,38 @@ namespace HexBubble
         [SerializeField] private BallView prefab;
         [SerializeField] private Transform inactiveRoot;
         [SerializeField] private BallColorConfig colorConfig;
+
+        // 新增：掉落管理器引用
+        [SerializeField] private BallDetachManager detachManager;
+
         private Queue<BallView> pool = new Queue<BallView>();
 
         private void Awake()
         {
-            if (inactiveRoot == null) inactiveRoot = transform;
+            if (inactiveRoot == null)
+                inactiveRoot = transform;
+
+            if (detachManager == null)
+                detachManager = FindObjectOfType<BallDetachManager>();
         }
 
         public BallView Get(int colorIndex)
         {
             BallView view = null;
+
             while (pool.Count > 0)
             {
                 view = pool.Dequeue();
-                if (view != null) break;
+
+                if (view != null)
+                    break;
             }
 
             if (view == null)
             {
-                if (prefab == null) return null;
+                if (prefab == null)
+                    return null;
+
                 view = Instantiate(prefab);
                 view.gameObject.SetActive(true);
                 view.transform.SetParent(inactiveRoot, false);
@@ -35,43 +49,56 @@ namespace HexBubble
             view.gameObject.SetActive(true);
             view.transform.SetParent(null, false);
 
-            // ★ 不销毁组件，只重置状态，避免 Destroy 延迟执行带来的不可预测性
-            ProjectileController proj = view.GetComponent<ProjectileController>();
+            // 不销毁组件，只重置状态
+            ProjectileController proj =
+                view.GetComponent<ProjectileController>();
+
             if (proj != null)
             {
-                proj.StopProjectile();   // 关闭组件 + 清 launched/resolved
+                proj.StopProjectile();
                 proj.enabled = false;
             }
 
-            BallFallController fall = view.GetComponent<BallFallController>();
+            BallFallController fall =
+                view.GetComponent<BallFallController>();
+
             if (fall != null)
             {
-                fall.enabled = false;    // 只关组件，不 Destroy
-                // 如果 BallFallController 有公开的重置方法，在这里调用；
-                // 没有的话 OnDisable 里已经清了 isFalling 和 OnFallFinished
+                fall.enabled = false;
             }
 
             // 重置刚体状态
             if (view.Body != null)
             {
-                view.Body.isKinematic = false;      // 先回到动态
+                view.Body.isKinematic = false;
                 view.Body.velocity = Vector3.zero;
-                view.Body.angularVelocity = Vector3.zero;
+                if (!view.Body.isKinematic)
+                {
+                    view.Body.angularVelocity = Vector3.zero;
+                }
                 view.Body.useGravity = false;
-                view.Body.isKinematic = true;       // 再冻结（待发射/待放置状态）
+                view.Body.isKinematic = true;
             }
 
             // 重置碰撞体
             Collider col = view.GetComponent<Collider>();
-            if (col != null) col.enabled = true;
+
+            if (col != null)
+                col.enabled = true;
 
             // 应用颜色
             Material mat = null;
-            if (colorConfig != null && colorIndex >= 0 && colorConfig.colors.Count > colorIndex)
+
+            if (colorConfig != null &&
+                colorIndex >= 0 &&
+                colorConfig.colors.Count > colorIndex)
+            {
                 mat = colorConfig.colors[colorIndex].material;
+            }
 
             view.Initialize(colorIndex, mat);
-            view.transform.localScale = Vector3.one; // 恢复默认大小
+            view.transform.localScale = Vector3.one;
+
             return view;
         }
 
@@ -85,10 +112,12 @@ namespace HexBubble
 
             if (view.IsReleased)
             {
-                Debug.LogWarning($"重复Release拦截 {view.name} 已标记Released，跳过");
+                Debug.LogWarning(
+                    $"重复Release拦截 {view.name} 已标记Released，跳过"
+                );
+
                 return;
             }
-
 
             view.MarkReleased();
             view.ClearGridPosition();
@@ -98,15 +127,26 @@ namespace HexBubble
             {
                 view.Body.isKinematic = false;
                 view.Body.velocity = Vector3.zero;
-                view.Body.angularVelocity = Vector3.zero;
+                if (!view.Body.isKinematic)
+                {
+                    view.Body.angularVelocity = Vector3.zero;
+                }
                 view.Body.useGravity = false;
                 view.Body.isKinematic = true;
             }
 
             view.gameObject.SetActive(false);
             view.transform.SetParent(inactiveRoot, false);
-            view.transform.localScale = Vector3.one; // 恢复默认大小
+            view.transform.localScale = Vector3.one;
+
+            // 原有对象池回收逻辑
             pool.Enqueue(view);
+
+            // 新增：真正入池后，再通知掉落管理器
+            if (detachManager != null)
+            {
+                detachManager.NotifyBallReleased(view);
+            }
         }
     }
 }

@@ -43,9 +43,6 @@ namespace HexBubble
             regionFinder = new ConnectedRegionFinder(grid);
         }
 
-        /// <summary>
-        /// 发射球碰撞入口。
-        /// </summary>
         public void HandleProjectileHit(
             BallView projectile,
             BallView hitBall,
@@ -67,7 +64,6 @@ namespace HexBubble
                 $"被撞球={hitBall.ColorType}</color>"
             );
 
-            // 异色：方向目标吸附
             if (projectile.ColorType != hitBall.ColorType)
             {
                 Debug.Log(
@@ -84,7 +80,6 @@ namespace HexBubble
                 return;
             }
 
-            // 同色：六方向 BFS 连通检测
             Debug.Log(
                 "<color=green>[同色] BFS 连通同色球</color>"
             );
@@ -117,7 +112,6 @@ namespace HexBubble
                 return;
             }
 
-            // 达到消除数量，将发射球加入消除列表
             if (!projectile.HasGridPosition &&
                 !matchedBalls.Contains(projectile))
             {
@@ -133,9 +127,6 @@ namespace HexBubble
                 launcher.OnRoundResolved();
         }
 
-        /// <summary>
-        /// 异色吸附事件。
-        /// </summary>
         private void ResolveDifferentColorHit(
             BallView projectile,
             BallView hitBall,
@@ -157,9 +148,6 @@ namespace HexBubble
             }
         }
 
-        /// <summary>
-        /// 异色吸附成功后的同色检测。
-        /// </summary>
         public void ResolveMatch(BallView centerBall)
         {
             if (centerBall == null ||
@@ -197,9 +185,74 @@ namespace HexBubble
                 launcher.OnRoundResolved();
         }
 
-        /// <summary>
-        /// 消除同色球，并检测失去支撑的球。
-        /// </summary>
+        // 新增：发射球不进入网格，直接参与同色消除
+        public bool TryResolveVirtualMatch(
+            BallView projectile,
+            GridPosition virtualPosition,
+            Vector3 popCenter)
+        {
+            if (projectile == null ||
+                grid == null ||
+                !projectile.HasGridPosition == false)
+            {
+                // 发射球正常情况下不应该已经在网格中
+                if (projectile == null || grid == null)
+                    return false;
+            }
+
+            if (projectile.HasGridPosition)
+                return false;
+
+            List<BallView> matched =
+                regionFinder.FindFromVirtualPosition(
+                    virtualPosition,
+                    projectile.ColorType
+                );
+
+            int totalCount = matched.Count + 1;
+
+            Debug.Log(
+                $"<color=cyan>[虚拟消除预判] " +
+                $"位置={virtualPosition}，" +
+                $"周围同色球={matched.Count}，" +
+                $"加上发射球={totalCount}</color>"
+            );
+
+            if (totalCount < minMatchCount)
+                return false;
+
+            // 停止发射组件，避免消除后继续执行飞行逻辑
+            ProjectileController controller =
+                projectile.GetComponent<ProjectileController>();
+
+            if (controller != null)
+                controller.StopProjectile();
+
+            Collider projectileCollider =
+                projectile.GetComponent<Collider>();
+
+            if (projectileCollider != null)
+                projectileCollider.enabled = true;
+
+            // 发射球不进入网格，直接加入掉落列表
+            matched.Add(projectile);
+
+            Debug.Log(
+                "<color=green>[虚拟消除] 达到消除条件，" +
+                "发射球直接参与消除，不执行球阵后退</color>"
+            );
+
+            DoDetachAndFloating(
+                matched,
+                popCenter
+            );
+
+            if (launcher != null)
+                launcher.OnRoundResolved();
+
+            return true;
+        }
+
         private void DoDetachAndFloating(
             List<BallView> matchedBalls,
             Vector3 popCenter)
@@ -219,16 +272,12 @@ namespace HexBubble
                 return;
             }
 
-            // 第一步：移除同色消除球
-            // 同色球之后会逐个错开执行弹出效果
             detachManager.DetachMatchedBalls(
                 grid,
                 matchedBalls,
                 popCenter
             );
 
-            // 第二步：在同色球已经从网格移除后，
-            // 检查剩余球阵是否存在失去支撑的球
             List<BallView> floating =
                 FindFloatingBalls();
 
@@ -239,26 +288,16 @@ namespace HexBubble
                     $"{floating.Count} 个失去支撑的球，直接掉落</color>"
                 );
 
-                // 悬空球不执行向上定向移动
                 detachManager.DetachFloatingBalls(
                     grid,
                     floating
                 );
             }
 
-            // 第三步：检查最靠近发射器的一排
-            if (grid.TryShiftForwardIfFrontRowEmpty())
-            {
-                Debug.Log(
-                    "[BallMatchManager] 消除结算后触发球阵自动前移"
-                );
-            }
+            if (grid != null)
+                grid.RequestShiftForward();
         }
 
-        /// <summary>
-        /// 检查哪些球失去了支撑。
-        /// 第0行仍然作为支撑边界。
-        /// </summary>
         private List<BallView> FindFloatingBalls()
         {
             var supported =
@@ -267,7 +306,6 @@ namespace HexBubble
             var queue =
                 new Queue<GridPosition>();
 
-            // 第0行作为支撑边界
             for (int c = 0; c < grid.ColumnCount; c++)
             {
                 GridPosition pos =
@@ -283,11 +321,9 @@ namespace HexBubble
             List<GridPosition> neighbors =
                 new List<GridPosition>();
 
-            // 六方向 BFS 寻找所有仍然有支撑的球
             while (queue.Count > 0)
             {
-                GridPosition current =
-                    queue.Dequeue();
+                GridPosition current = queue.Dequeue();
 
                 HexGridNeighbor.GetNeighbors(
                     current,
@@ -308,7 +344,6 @@ namespace HexBubble
             List<BallView> floating =
                 new List<BallView>();
 
-            // 未被 BFS 访问到的球就是失去支撑的球
             for (int r = 0; r < grid.RowCount; r++)
             {
                 for (int c = 0; c < grid.ColumnCount; c++)

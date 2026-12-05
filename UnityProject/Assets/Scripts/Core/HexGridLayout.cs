@@ -19,17 +19,13 @@ namespace HexBubble
         public float HorizontalSpacing => horizontalSpacing;
         public float VerticalSpacing => verticalSpacing;
 
-        // 球阵向发射器方向移动的世界方向
-        public Vector3 ForwardDirection =>
-            -transform.up;
+        public Vector3 LocalOrigin => localOrigin;
 
-        // 球阵后退方向的世界方向
-        public Vector3 BackwardDirection =>
-            transform.up;
+        public Vector3 ForwardDirection => -transform.up;
 
-        // 斜面正面法线：本地 -Z
-        public Vector3 SurfaceNormal =>
-            -transform.forward;
+        public Vector3 BackwardDirection => transform.up;
+
+        public Vector3 SurfaceNormal => -transform.forward;
 
         private void Awake()
         {
@@ -38,12 +34,20 @@ namespace HexBubble
 
         public Vector3 GetLocalPosition(GridPosition position)
         {
+            return GetLocalPosition(position, localOrigin);
+        }
+
+        // 新增：使用指定原点计算局部位置
+        public Vector3 GetLocalPosition(
+            GridPosition position,
+            Vector3 origin)
+        {
             float rowOffset =
                 (position.Row % 2 == 0)
                 ? 0f
                 : horizontalSpacing * 0.5f;
 
-            return localOrigin + new Vector3(
+            return origin + new Vector3(
                 position.Col * horizontalSpacing + rowOffset,
                 -position.Row * verticalSpacing,
                 0f
@@ -52,9 +56,25 @@ namespace HexBubble
 
         public Vector3 GetWorldPosition(GridPosition position)
         {
-            return transform.TransformPoint(
-                GetLocalPosition(position)
+            return GetWorldPositionAtOrigin(
+                position,
+                localOrigin
             );
+        }
+
+        // 新增：使用指定原点计算世界位置
+        public Vector3 GetWorldPositionAtOrigin(
+            GridPosition position,
+            Vector3 origin)
+        {
+            return transform.TransformPoint(
+                GetLocalPosition(position, origin)
+            );
+        }
+
+        public void SetLocalOrigin(Vector3 origin)
+        {
+            localOrigin = origin;
         }
 
         public void SetSpacing(float ballDiameter)

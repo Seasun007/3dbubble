@@ -7,8 +7,8 @@ PhysicMaterial:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: BallPhysicsMaterial
-  dynamicFriction: 0.45
-  staticFriction: 0.55
-  bounciness: 0.05
+  dynamicFriction: 0
+  staticFriction: 0
+  bounciness: 0.5
   frictionCombine: 0
   bounceCombine: 0

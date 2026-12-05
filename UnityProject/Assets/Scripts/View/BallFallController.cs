@@ -25,6 +25,11 @@ namespace HexBubble
         [SerializeField]
         private float popStayDuration = 0.5f;
 
+        [Header("斜面脱离设置")]
+        [Tooltip("定向移动结束后，沿斜面向下的初始速度")]
+        [SerializeField, Min(0f)]
+        private float downSlopeSpeed = 2f;
+
         [Header("掉落设置")]
         [SerializeField]
         private float maxFallLifeTime = 45f;
@@ -89,20 +94,53 @@ namespace HexBubble
 
             if (ballView == null)
                 ballView = GetComponent<BallView>();
+
+            // 自动获取场景中的 HexGridLayout
+            if (gridLayout == null)
+                gridLayout = FindObjectOfType<HexGridLayout>();
+
+            if (gridLayout == null)
+            {
+                Debug.LogError(
+                    $"[BallFallController] {name} 找不到场景中的 HexGridLayout！"
+                );
+            }
         }
 
         // 获取斜面法线
         private Vector3 GetSurfaceNormal()
         {
             if (gridLayout == null)
+            {
+                Debug.LogWarning(
+                    $"[BallFallController] {name} 没有设置 GridLayout，暂时使用世界向上方向"
+                );
+
                 return Vector3.up;
+            }
 
             return gridLayout.SurfaceNormal.normalized;
         }
 
+        // 获取斜面向下方向
+        private Vector3 GetDownSlopeDirection()
+        {
+            Vector3 normal = GetSurfaceNormal();
+
+            Vector3 downSlope = Vector3.ProjectOnPlane(
+                Physics.gravity,
+                normal
+            );
+
+            if (downSlope.sqrMagnitude < 0.001f)
+                return Vector3.zero;
+
+            return downSlope.normalized;
+        }
+
         /// <summary>
         /// 同色消除球：
-        /// 定向移动 -> 停留 -> 开启重力。
+        /// 定向移动 -> 停留 -> 沿斜面向下移动 -> 开启自由掉落。
         /// </summary>
         public void PopAndFall(Vector3 hitCenter)
         {
@@ -172,7 +210,6 @@ namespace HexBubble
 
             PrepareCollider();
 
-            // 直接进入自由掉落状态
             BeginFallState();
 
             isPopping = false;
@@ -212,11 +249,13 @@ namespace HexBubble
         /// </summary>
         private void SetKinematicAndClearVelocity()
         {
-            // 先切 Dynamic 才能安全清理速度
             body.isKinematic = false;
 
             body.velocity = Vector3.zero;
-            body.angularVelocity = Vector3.zero;
+            if (!body.isKinematic)
+            {
+                body.angularVelocity = Vector3.zero;
+            }
 
             body.useGravity = false;
             body.isKinematic = true;
@@ -238,7 +277,10 @@ namespace HexBubble
             body.angularDrag = angularDragValue;
 
             body.velocity = Vector3.zero;
-            body.angularVelocity = Vector3.zero;
+            if (!body.isKinematic)
+            {
+                body.angularVelocity = Vector3.zero;
+            }
 
             body.WakeUp();
         }
@@ -310,10 +352,22 @@ namespace HexBubble
             {
                 isWaitingAtPopTarget = false;
 
+                // 先开启 Dynamic 和重力
                 EnableDynamicGravity();
 
+                // 再赋予斜面向下的初速度
+                Vector3 downDirection = GetDownSlopeDirection();
+
+                if (downDirection.sqrMagnitude > 0.001f)
+                {
+                    body.velocity =
+                        downDirection * downSlopeSpeed;
+                }
+
                 Debug.Log(
-                    $"[同色球开启重力] {name}"
+                    $"[同色球开启斜面掉落] {name} " +
+                    $"方向={downDirection:F3} " +
+                    $"速度={downSlopeSpeed}"
                 );
             }
         }

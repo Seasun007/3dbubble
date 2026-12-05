@@ -161,11 +161,12 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   gridLayout: {fileID: 0}
-  popDistance: 3
+  popDistance: 2
   popDuration: 0.2
   popStayDuration: 0.5
-  maxFallLifeTime: 15
-  stuckDuration: 8
+  downSlopeSpeed: 5
+  maxFallLifeTime: 5
+  stuckDuration: 3
   stuckVelocityThreshold: 0.08
   stuckAngularThreshold: 0.08
   collisionMode: 2

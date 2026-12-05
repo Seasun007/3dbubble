@@ -1,5 +1,6 @@
 
 using UnityEngine;
+using System;
 using System.Collections.Generic;
 
 namespace HexBubble
@@ -14,6 +15,9 @@ namespace HexBubble
 
         [SerializeField]
         private BallPool pool;
+
+        [SerializeField]
+        private BallDetachManager detachManager;
 
         [SerializeField, Min(1)]
         private int maxBackwardShiftCount = 20;
@@ -31,6 +35,9 @@ namespace HexBubble
 
             if (pool == null)
                 pool = FindObjectOfType<BallPool>();
+
+            if (detachManager == null)
+                detachManager = FindObjectOfType<BallDetachManager>();
         }
 
         private void OnEnable()
@@ -57,6 +64,20 @@ namespace HexBubble
             Vector3 originalCollisionPosition,
             Vector3 originalProjectileDirection)
         {
+            ExecuteDifferentColorHit(
+                projectile,
+                hitBall,
+                originalCollisionPosition,
+                originalProjectileDirection
+            );
+        }
+
+        private void ExecuteDifferentColorHit(
+            BallView projectile,
+            BallView hitBall,
+            Vector3 originalCollisionPosition,
+            Vector3 originalProjectileDirection)
+        {
             if (projectile == null ||
                 hitBall == null ||
                 grid == null)
@@ -72,7 +93,6 @@ namespace HexBubble
                     originalProjectileDirection
                 );
 
-            // 原始碰撞位置固定，不随球阵移动而改变
             Vector3 fixedTargetWorldPosition =
                 originalCollisionPosition;
 
@@ -80,20 +100,33 @@ namespace HexBubble
 
             bool placed = false;
 
-            // 第二步：目标格被占用时，球阵后移
+            // 第二步：如果原始目标格被占用，先进行虚拟消除预判
+            if (originalTargetCell.Row >= 0 &&
+                !grid.IsEmpty(originalTargetCell))
+            {
+                if (TryResolveBeforeBackwardShift(
+                    projectile,
+                    fixedTargetWorldPosition))
+                {
+                    // 直接消除，不执行球阵后退
+                    return;
+                }
+            }
+
+            // 第三步：没有直接消除，执行原来的后退和吸附逻辑
             for (int i = 0; i <= maxBackwardShiftCount; i++)
             {
                 if (i > 0)
                 {
+                    // 使用逻辑目标布局，而不是动画中的临时位置
                     targetCell =
-                        grid.FindNearestGridPosition(
+                        grid.FindNearestGridPositionAtTargetLayout(
                             fixedTargetWorldPosition
                         );
                 }
 
-                // 只检查已经确定的目标格
                 if (targetCell.Row >= 0 &&
-                    grid.IsEmpty(targetCell))
+                    grid.IsEmptyAtTargetLayout(targetCell))
                 {
                     placed = grid.TryPlaceBall(
                         projectile,
@@ -107,7 +140,6 @@ namespace HexBubble
                 if (i == maxBackwardShiftCount)
                     break;
 
-                // 目标被占用，球阵后移一行
                 grid.ShiftBackwardOneRow();
             }
 
@@ -149,15 +181,60 @@ namespace HexBubble
                 $"原始碰撞点={originalCollisionPosition}"
             );
 
-            // 后移后，如果前方仍有完整空行，则自动前移
-            grid.TryShiftForwardIfFrontRowEmpty();
-
-            // 保留原来的同色连通消除逻辑
+            // 先完成正常吸附后的同色检测
             if (matchManager != null)
                 matchManager.ResolveMatch(projectile);
+
+            // 没有消除时也保留原来的自动前移检查
+            // 如果发生消除，BallMatchManager 内部也会请求前移
+            grid.RequestShiftForward();
         }
 
-        // 根据原始碰撞位置和方向确定唯一目标格
+        // 新增：模拟原有后退过程，寻找第一个可吸附的位置
+        private bool TryResolveBeforeBackwardShift(
+            BallView projectile,
+            Vector3 fixedTargetWorldPosition)
+        {
+            if (matchManager == null)
+                return false;
+
+            for (int shiftCount = 1;
+                 shiftCount <= maxBackwardShiftCount;
+                 shiftCount++)
+            {
+                // 模拟后退 shiftCount 行后，原碰撞点对应的目标格
+                GridPosition previewCell =
+                    grid.FindNearestGridPositionAtTargetLayout(
+                        fixedTargetWorldPosition,
+                        shiftCount
+                    );
+
+                // 如果模拟位置仍然被占用，继续模拟下一次后退
+                if (!grid.IsEmptyAfterBackwardShifts(
+                    previewCell,
+                    shiftCount))
+                {
+                    continue;
+                }
+
+                // 找到了原有逻辑中第一个可以吸附的空格
+                Vector3 previewWorldPosition =
+                    grid.GetTargetWorldPosition(
+                        previewCell,
+                        shiftCount
+                    );
+
+                // 只进行颜色预判，不修改网格
+                return matchManager.TryResolveVirtualMatch(
+                    projectile,
+                    previewCell,
+                    previewWorldPosition
+                );
+            }
+
+            return false;
+        }
+
         private GridPosition GetDirectionalTargetCell(
             BallView hitBall,
             Vector3 originalCollisionPosition,
@@ -176,7 +253,6 @@ namespace HexBubble
 
             float bestScore = float.MaxValue;
 
-            // 只在命中球的六个几何邻格中确定目标
             for (int i = 0; i < neighborBuffer.Count; i++)
             {
                 GridPosition candidate =
@@ -191,12 +267,10 @@ namespace HexBubble
                 if (offset.sqrMagnitude < 0.000001f)
                     continue;
 
-                // 优先选择最接近原始碰撞点的格子
                 float distanceScore =
                     (candidateWorld -
                      originalCollisionPosition).sqrMagnitude;
 
-                // 确保选择的是发射球所在的一侧
                 float directionDot =
                     Vector3.Dot(
                         offset.normalized,

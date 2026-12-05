@@ -96,7 +96,10 @@ namespace HexBubble
             launched = false;
             enabled = false;
         }
-
+        public void OnCollectedByBasket()
+        {
+            StopProjectile();
+        }
         private void FixedUpdate()
         {
             if (!gameObject.activeSelf)
