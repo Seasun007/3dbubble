@@ -16,7 +16,7 @@ GameObject:
   - component: {fileID: 6195018744733812838}
   - component: {fileID: 4178614736310318853}
   m_Layer: 6
-  m_Name: Blue
+  m_Name: Bubble
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
@@ -31,7 +31,7 @@ Transform:
   m_GameObject: {fileID: 6526311933594083922}
   serializedVersion: 2
   m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
-  m_LocalPosition: {x: 1.58, y: 0, z: 0}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 1
   m_Children: []
@@ -161,10 +161,36 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   gridLayout: {fileID: 0}
-  popDistance: 2
-  popDuration: 0.2
-  popStayDuration: 0.5
+  detachDistance: 1.5
+  detachDuration: 0.25
+  detachCurve:
+    serializedVersion: 2
+    m_Curve:
+    - serializedVersion: 3
+      time: 0
+      value: 0
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    - serializedVersion: 3
+      time: 1
+      value: 1
+      inSlope: 0
+      outSlope: 0
+      tangentMode: 0
+      weightedMode: 0
+      inWeight: 0
+      outWeight: 0
+    m_PreInfinity: 2
+    m_PostInfinity: 2
+    m_RotationOrder: 4
+  detachDownSpeed: 0.3
   downSlopeSpeed: 5
+  directFallSpeed: 0.8
+  rollingSpeedMultiplier: 1
   maxFallLifeTime: 5
   stuckDuration: 3
   stuckVelocityThreshold: 0.08

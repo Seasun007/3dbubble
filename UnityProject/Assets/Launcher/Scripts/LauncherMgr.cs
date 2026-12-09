@@ -123,7 +123,11 @@ namespace Launcher
             OnCloseLoading?.Invoke();
             CloseUI<LoadUpdateUI>();
         }
-
+        public static void CloseGameLoading()
+        {
+            OnCloseLoading?.Invoke();
+            CloseUI<GameLoadUpdateUI>();
+        }
         private static void StretchFullScreen(RectTransform rt)
         {
             if (rt == null) return;

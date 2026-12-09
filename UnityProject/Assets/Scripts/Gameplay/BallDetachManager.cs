@@ -16,120 +16,99 @@ namespace HexBubble
         [SerializeField]
         private BallPool ballPool;
 
-        [Header("按排分批启动设置")]
-        [Tooltip("每排之间的启动间隔")]
+        [Header("连锁脱离设置")]
+        [Tooltip("距离命中中心每增加1米，增加的启动延迟")]
         [SerializeField, Min(0f)]
-        private float batchInterval = 0.7f;
+        private float spreadDelayPerUnit = 0.025f;
 
-        // 记录所有尚未完成回收的掉落球
+        [Tooltip("最远球体允许的最大启动延迟")]
+        [SerializeField, Min(0f)]
+        private float maxSpreadDelay = 0.08f;
+
+        [Header("掉落球图层")]
+        [SerializeField]
+        private string fallingLayerName = "FallingBall";
+
+        // 正在掉落或等待回收的球
         private readonly HashSet<BallView> activeFallingBalls =
             new HashSet<BallView>();
 
-        // 等待掉落完成后执行的操作
+        // 等待所有掉落球回收后执行的操作
         private readonly Queue<Action> waitingActions =
             new Queue<Action>();
 
-        /// <summary>
-        /// 是否还有球正在等待回收。
-        /// </summary>
-        public bool HasActiveFalls => activeFallingBalls.Count > 0;
+        private int fallingLayer = -1;
 
         /// <summary>
-        /// 等待所有掉落球完成回收后执行操作。
-        /// 如果当前没有掉落球，则立即执行。
+        /// 当前是否还有球正在掉落或等待回收。
+        /// 供 BallGrid 等其他脚本查询。
         /// </summary>
-        public void RunAfterAllFallsFinished(Action action)
+        public bool HasActiveFalls
         {
-            if (action == null)
-                return;
-
-            if (activeFallingBalls.Count == 0)
+            get
             {
-                action.Invoke();
-                return;
+                return activeFallingBalls.Count > 0;
+            }
+        }
+
+        private void Awake()
+        {
+            fallingLayer = LayerMask.NameToLayer(fallingLayerName);
+
+            if (fallingLayer == -1)
+            {
+                Debug.LogError(
+                    $"[BallDetachManager] 找不到 Layer：{fallingLayerName}，" +
+                    "请先在 Unity 中创建该 Layer。"
+                );
             }
 
-            waitingActions.Enqueue(action);
+            if (fallingBallRoot == null)
+                fallingBallRoot = transform;
 
-            Debug.Log(
-                $"[掉落等待] 当前掉落球={activeFallingBalls.Count}，" +
-                $"等待操作数={waitingActions.Count}"
-            );
+            if (ballPool == null)
+                ballPool = FindObjectOfType<BallPool>();
         }
 
         /// <summary>
-        /// 同色消除球：
-        /// 先保存原始排号，再统一脱离网格，
-        /// 最后按照 Row 从大到小分批启动。
+        /// 分离同色消除球。
+        /// 根据球距离命中中心的远近，安排轻微启动时间差。
         /// </summary>
         public void DetachMatchedBalls(
-    BallGrid grid,
-    IList<BallView> balls,
-    Vector3 popCenter)
+            BallGrid grid,
+            List<BallView> matchedBalls,
+            Vector3 popCenter)
         {
-            Dictionary<BallView, int> originalRows =
-                new Dictionary<BallView, int>();
+            if (matchedBalls == null || matchedBalls.Count == 0)
+                return;
 
-            if (balls != null)
-            {
-                for (int i = 0; i < balls.Count; i++)
-                {
-                    BallView ball = balls[i];
-
-                    if (ball == null || ball.IsReleased)
-                        continue;
-
-                    // 只有真正位于球阵中的球才保存 Row
-                    if (ball.HasGridPosition)
-                    {
-                        originalRows[ball] = ball.GridPosition.Row;
-                    }
-                    else
-                    {
-                        Debug.Log(
-                            $"[发射球Row待分配] {ball.name} " +
-                            "没有 GridPosition，将加入第一批"
-                        );
-                    }
-                }
-            }
-
-            List<BallView> preparedBalls =
-                PrepareBalls(grid, balls);
+            List<BallView> preparedBalls = PrepareBalls(
+                grid,
+                matchedBalls
+            );
 
             if (preparedBalls.Count == 0)
                 return;
 
-            Debug.Log(
-                $"[同色球分离] 数量={preparedBalls.Count}，" +
-                $"成功保存Row={originalRows.Count}"
-            );
-
             StartCoroutine(
-                ProcessMatchedBalls(
-                    preparedBalls,
-                    popCenter,
-                    originalRows
-                )
+                ProcessMatchedBalls(preparedBalls, popCenter)
             );
         }
 
         /// <summary>
-        /// 悬空球：
-        /// 脱离网格后直接开启重力，不执行定向移动。
+        /// 分离失去支撑的悬空球。
+        /// 悬空球直接进入物理掉落。
         /// </summary>
         public void DetachFloatingBalls(
             BallGrid grid,
-            IList<BallView> balls)
+            List<BallView> floatingBalls)
         {
-            List<BallView> preparedBalls =
-                PrepareBalls(grid, balls);
-
-            if (preparedBalls.Count == 0)
+            if (floatingBalls == null || floatingBalls.Count == 0)
                 return;
 
-            Debug.Log(
-                $"[悬空球分离] 数量={preparedBalls.Count}，直接掉落"
+            List<BallView> preparedBalls = PrepareBalls(
+                grid,
+                floatingBalls
             );
 
             for (int i = 0; i < preparedBalls.Count; i++)
@@ -150,11 +129,16 @@ namespace HexBubble
         }
 
         /// <summary>
-        /// 从网格中移除球，分离层级并准备刚体。
+        /// 准备所有需要掉落的球：
+        /// 1. 从网格移除。
+        /// 2. 移动到掉落球根节点。
+        /// 3. 设置 FallingBall 图层。
+        /// 4. 准备 Rigidbody 和 Collider。
+        /// 5. 注册掉落完成事件。
         /// </summary>
         private List<BallView> PrepareBalls(
             BallGrid grid,
-            IList<BallView> balls)
+            List<BallView> balls)
         {
             List<BallView> preparedBalls =
                 new List<BallView>();
@@ -169,13 +153,17 @@ namespace HexBubble
                 if (ball == null || ball.IsReleased)
                     continue;
 
-                // 从网格数据中移除
-                if (ball.HasGridPosition && grid != null)
+                // 防止同一个球重复进入掉落流程。
+                if (activeFallingBalls.Contains(ball))
+                    continue;
+
+                // 从网格移除。
+                if (grid != null && ball.HasGridPosition)
                 {
                     grid.RemoveBall(ball);
                 }
 
-                // 从原来的层级分离，保持世界坐标
+                // 移动到掉落球根节点，保留世界坐标。
                 if (fallingBallRoot != null)
                 {
                     ball.transform.SetParent(
@@ -183,11 +171,17 @@ namespace HexBubble
                         true
                     );
                 }
-                else
+
+                // 设置 FallingBall 图层。
+                if (fallingLayer != -1)
                 {
-                    ball.transform.SetParent(null, true);
+                    SetLayerRecursively(
+                        ball.gameObject,
+                        fallingLayer
+                    );
                 }
 
+                // 确保碰撞体有效。
                 Collider ballCollider =
                     ball.GetComponent<Collider>();
 
@@ -197,7 +191,7 @@ namespace HexBubble
                     ballCollider.isTrigger = false;
                 }
 
-                // 获取掉落控制器
+                // 获取或添加掉落控制器。
                 BallFallController fallController =
                     ball.GetComponent<BallFallController>();
 
@@ -207,30 +201,28 @@ namespace HexBubble
                         ball.gameObject.AddComponent<BallFallController>();
                 }
 
-                // 防止重复订阅回收事件
+                // 避免重复订阅事件。
                 fallController.OnFallFinished -= OnBallFallFinished;
                 fallController.OnFallFinished += OnBallFallFinished;
 
-                // 登记正在掉落的球
-                activeFallingBalls.Add(ball);
-
-                // 先统一保持 Kinematic，等待分批启动
-                Rigidbody body = ball.Body;
+                // 准备 Rigidbody。
+                Rigidbody body = ball.GetComponent<Rigidbody>();
 
                 if (body != null)
                 {
                     body.isKinematic = false;
 
                     body.velocity = Vector3.zero;
-                    if (!body.isKinematic)
-                    {
-                        body.angularVelocity = Vector3.zero;
-                    }
+                    body.angularVelocity = Vector3.zero;
 
                     body.useGravity = false;
+
                     body.isKinematic = true;
                     body.detectCollisions = true;
                 }
+
+                // 加入正在掉落的集合。
+                activeFallingBalls.Add(ball);
 
                 preparedBalls.Add(ball);
             }
@@ -239,161 +231,132 @@ namespace HexBubble
         }
 
         /// <summary>
-        /// 按保存的原始 Row 分组。
-        /// Row 越大越靠近玩家，因此从大到小启动。
-        /// 同一排的球同时启动。
+        /// 递归设置物体及其所有子物体的 Layer。
+        /// </summary>
+        private void SetLayerRecursively(
+            GameObject target,
+            int layer)
+        {
+            if (target == null)
+                return;
+
+            target.layer = layer;
+
+            foreach (Transform child in target.transform)
+            {
+                SetLayerRecursively(
+                    child.gameObject,
+                    layer
+                );
+            }
+        }
+
+        /// <summary>
+        /// 安排同色球脱离。
+        /// 距离命中中心越近，越早开始脱离。
         /// </summary>
         private IEnumerator ProcessMatchedBalls(
             List<BallView> balls,
-            Vector3 popCenter,
-            Dictionary<BallView, int> originalRows)
+            Vector3 popCenter)
         {
-            // 使用降序排列
-            SortedDictionary<int, List<BallView>> rowGroups =
-                new SortedDictionary<int, List<BallView>>(
-                    Comparer<int>.Create(
-                        (a, b) => b.CompareTo(a)
-                    )
-                );
+            int totalStarted = 0;
 
-            // 第一步：按照原始Row分组
             for (int i = 0; i < balls.Count; i++)
             {
                 BallView ball = balls[i];
 
                 if (ball == null || ball.IsReleased)
                     continue;
-                int row;
 
-                if (!originalRows.TryGetValue(ball, out row))
-                {
-                    // 没有 GridPosition 的发射球，直接加入第一批。
-                    // Row 越大越靠近玩家，因此寻找最大 Row。
-
-                    row = 0;
-
-                    foreach (KeyValuePair<BallView, int> pair in originalRows)
-                    {
-                        if (pair.Value > row)
-                        {
-                            row = pair.Value;
-                        }
-                    }
-
-                    Debug.Log(
-                        $"[发射球批次修正] {ball.name} " +
-                        $"加入第一批，Row={row}"
-                    );
-                }
-
-                if (!rowGroups.TryGetValue(
-                    row,
-                    out List<BallView> rowBalls))
-                {
-                    rowBalls = new List<BallView>();
-                    rowGroups.Add(row, rowBalls);
-                }
-
-                rowBalls.Add(ball);
-            }
-
-            // 第二步：从最靠近玩家的排开始启动
-            int batchIndex = 0;
-            int totalStarted = 0;
-
-            foreach (KeyValuePair<int, List<BallView>> group in rowGroups)
-            {
-                int row = group.Key;
-                List<BallView> rowBalls = group.Value;
-
-                int rowStarted = 0;
-
-                Debug.Log(
-                    $"[同色球批次开始] 批次={batchIndex + 1}，" +
-                    $"Row={row}，球数量={rowBalls.Count}"
+                float distance = Vector3.Distance(
+                    ball.transform.position,
+                    popCenter
                 );
 
-                // 同一排的球同时启动
-                for (int i = 0; i < rowBalls.Count; i++)
-                {
-                    BallView ball = rowBalls[i];
-
-                    if (ball == null || ball.IsReleased)
-                        continue;
-
-                    BallFallController fallController =
-                        ball.GetComponent<BallFallController>();
-
-                    if (fallController == null)
-                        continue;
-
-                    fallController.PopAndFall(popCenter);
-
-                    rowStarted++;
-                    totalStarted++;
-                }
-
-                Debug.Log(
-                    $"[同色球批次完成] 批次={batchIndex + 1}，" +
-                    $"Row={row}，启动数量={rowStarted}"
+                float delay = Mathf.Clamp(
+                    distance * spreadDelayPerUnit,
+                    0f,
+                    maxSpreadDelay
                 );
 
-                batchIndex++;
+                StartCoroutine(
+                    PopBallAfterDelay(
+                        ball,
+                        delay,
+                        popCenter
+                    )
+                );
 
-                // 最后一排不需要等待
-                if (batchIndex < rowGroups.Count &&
-                    batchInterval > 0f)
-                {
-                    yield return new WaitForSeconds(batchInterval);
-                }
+                totalStarted++;
             }
 
             Debug.Log(
-                $"[同色球分批启动完成] " +
-                $"批次数量={batchIndex}，" +
-                $"总启动数量={totalStarted}"
+                $"[BallDetachManager] 已安排 {totalStarted} 个同色球脱离。"
             );
+
+            yield break;
         }
 
         /// <summary>
-        /// 掉落结束后，交由对象池回收。
+        /// 等待指定时间后，让球开始脱离。
+        /// </summary>
+        private IEnumerator PopBallAfterDelay(
+            BallView ball,
+            float delay,
+            Vector3 popCenter)
+        {
+            if (delay > 0f)
+                yield return new WaitForSeconds(delay);
+
+            if (ball == null || ball.IsReleased)
+                yield break;
+
+            if (!activeFallingBalls.Contains(ball))
+                yield break;
+
+            BallFallController fallController =
+                ball.GetComponent<BallFallController>();
+
+            if (fallController == null)
+                yield break;
+
+            fallController.PopAndFall(popCenter);
+        }
+
+        /// <summary>
+        /// 球掉落完成。
+        /// 通知对象池回收，并更新掉落球计数。
         /// </summary>
         private void OnBallFallFinished(BallView ball)
-        {
-            if (ball == null || ball.IsReleased)
-                return;
-
-            if (ballPool != null)
-            {
-                // BallPool.Release 完成回收后会调用 NotifyBallReleased
-                ballPool.Release(ball);
-            }
-            else
-            {
-                // 没有对象池时，至少清除掉落登记，避免等待永久卡住
-                NotifyBallReleased(ball);
-            }
-        }
-
-        /// <summary>
-        /// 球完成对象池回收后，由 BallPool 调用。
-        /// </summary>
-        public void NotifyBallReleased(BallView ball)
         {
             if (ball == null)
                 return;
 
-            bool removed = activeFallingBalls.Remove(ball);
+            BallFallController fallController =
+                ball.GetComponent<BallFallController>();
 
-            if (!removed)
-                return;
+            if (fallController != null)
+            {
+                fallController.OnFallFinished -= OnBallFallFinished;
+            }
 
-            Debug.Log(
-                $"[掉落回收通知] {ball.name}，" +
-                $"剩余掉落球={activeFallingBalls.Count}"
-            );
+            if (ballPool != null && !ball.IsReleased)
+            {
+                ballPool.Release(ball);
+            }
 
-            // 最后一个球完成回收后，执行等待操作
+            NotifyBallReleased(ball);
+        }
+
+        /// <summary>
+        /// 通知一个掉落球已经完成回收。
+        /// 所有掉落球都完成后，执行等待操作。
+        /// </summary>
+        public void NotifyBallReleased(BallView ball)
+        {
+            if (ball != null)
+                activeFallingBalls.Remove(ball);
+
             if (activeFallingBalls.Count == 0)
             {
                 ExecuteWaitingActions();
@@ -401,48 +364,107 @@ namespace HexBubble
         }
 
         /// <summary>
-        /// 执行等待中的操作。
-        /// 如果某个操作又启动了新的掉落，则暂停后续操作。
+        /// 所有掉落球回收后执行指定操作。
+        /// 如果当前没有掉落球，则立即执行。
+        /// </summary>
+        public void RunAfterAllFallsFinished(Action action)
+        {
+            if (action == null)
+                return;
+
+            if (activeFallingBalls.Count == 0)
+            {
+                action.Invoke();
+                return;
+            }
+
+            waitingActions.Enqueue(action);
+        }
+
+        /// <summary>
+        /// 执行所有等待操作。
         /// </summary>
         private void ExecuteWaitingActions()
         {
-            while (activeFallingBalls.Count == 0 &&
-                   waitingActions.Count > 0)
+            while (waitingActions.Count > 0)
             {
                 Action action = waitingActions.Dequeue();
 
-                if (action != null)
+                try
                 {
-                    action.Invoke();
+                    action?.Invoke();
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception);
                 }
             }
         }
 
         /// <summary>
-        /// 管理器销毁时回收剩余掉落球。
+        /// 重开关卡时清理掉落状态。
         /// </summary>
-        private void OnDestroy()
+        public void ResetForRestart()
         {
-            if (fallingBallRoot == null || ballPool == null)
-                return;
+            StopAllCoroutines();
 
-            List<BallView> remainingBalls =
-                new List<BallView>();
+            List<BallView> ballsToRelease =
+                new List<BallView>(activeFallingBalls);
 
-            foreach (Transform child in fallingBallRoot)
+            activeFallingBalls.Clear();
+            waitingActions.Clear();
+
+            for (int i = 0; i < ballsToRelease.Count; i++)
             {
-                BallView ball =
-                    child.GetComponent<BallView>();
+                BallView ball = ballsToRelease[i];
 
-                if (ball != null && !ball.IsReleased)
+                if (ball == null)
+                    continue;
+
+                BallFallController fallController =
+                    ball.GetComponent<BallFallController>();
+
+                if (fallController != null)
                 {
-                    remainingBalls.Add(ball);
+                    fallController.OnFallFinished -= OnBallFallFinished;
+                }
+
+                if (ballPool != null && !ball.IsReleased)
+                {
+                    ballPool.Release(ball);
                 }
             }
+        }
+
+        private void OnDestroy()
+        {
+            StopAllCoroutines();
+
+            List<BallView> remainingBalls =
+                new List<BallView>(activeFallingBalls);
+
+            activeFallingBalls.Clear();
+            waitingActions.Clear();
 
             for (int i = 0; i < remainingBalls.Count; i++)
             {
-                ballPool.Release(remainingBalls[i]);
+                BallView ball = remainingBalls[i];
+
+                if (ball == null)
+                    continue;
+
+                BallFallController fallController =
+                    ball.GetComponent<BallFallController>();
+
+                if (fallController != null)
+                {
+                    fallController.OnFallFinished -= OnBallFallFinished;
+                }
+
+                if (ballPool != null && !ball.IsReleased)
+                {
+                    ballPool.Release(ball);
+                }
             }
         }
     }

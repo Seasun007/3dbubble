@@ -566,5 +566,56 @@ namespace HexBubble
         {
             return projectileRadius * mainBallScale;
         }
+
+        /// <summary>
+        /// 重开关卡时重置发射器。
+        /// </summary>
+        public void ResetForRestart()
+        {
+            // 停止队列动画
+            StopAllCoroutines();
+
+            isAnimatingQueue = false;
+            ready = true;
+
+            // 回收等待发射的球
+            while (waitingBalls.Count > 0)
+            {
+                BallView ball = waitingBalls.Dequeue();
+
+                if (ball != null &&
+                    !ball.IsReleased &&
+                    pool != null)
+                {
+                    pool.Release(ball);
+                }
+            }
+
+            // 清理当前正在飞行的发射球
+            ProjectileController[] projectiles =
+                FindObjectsOfType<ProjectileController>();
+
+            foreach (ProjectileController projectile in projectiles)
+            {
+                if (projectile == null)
+                    continue;
+
+                BallView ball = projectile.GetComponent<BallView>();
+
+                projectile.StopProjectile();
+
+                if (ball != null &&
+                    !ball.IsReleased &&
+                    pool != null)
+                {
+                    pool.Release(ball);
+                }
+            }
+
+            // 恢复初始发射次数
+            remainingShots = initialShotCount;
+
+            Debug.Log("[BallLauncher] 发射器重置完成");
+        }
     }
 }

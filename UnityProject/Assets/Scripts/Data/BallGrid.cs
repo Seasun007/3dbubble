@@ -1,7 +1,7 @@
 
 using System.Collections;
 using UnityEngine;
-
+using System.Collections.Generic;
 namespace HexBubble
 {
     public class BallGrid : MonoBehaviour
@@ -130,7 +130,7 @@ namespace HexBubble
 
             cells[position.Row, position.Col] = ball;
 
-            ball.transform.localScale = Vector3.one;
+            
 
             ball.transform.position =
                 GetWorldPosition(position);
@@ -493,6 +493,47 @@ namespace HexBubble
                     ball.SetGridPosition(position);
                 }
             }
+        }
+        /// <summary>
+        /// 清理当前球阵中的所有球。
+        /// </summary>
+        public void ClearBalls(BallPool pool)
+        {
+            // 停止正在执行的球阵移动动画
+            StopAllCoroutines();
+
+            if (cells != null)
+            {
+                for (int r = 0; r < rowCount; r++)
+                {
+                    for (int c = 0; c < columnCount; c++)
+                    {
+                        BallView ball = cells[r, c];
+
+                        if (ball == null)
+                            continue;
+
+                        ball.ClearGridPosition();
+
+                        if (pool != null && !ball.IsReleased)
+                            pool.Release(ball);
+                    }
+                }
+            }
+
+            cells = null;
+
+            isShifting = false;
+            forwardShiftRequestQueued = false;
+
+            // 恢复球阵初始位置
+            if (layout != null)
+            {
+                layout.ResetShift();
+                targetLocalOrigin = layout.LocalOrigin;
+            }
+
+            Debug.Log("[BallGrid] 球阵清理完成");
         }
     }
 }

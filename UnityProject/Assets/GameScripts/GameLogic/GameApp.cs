@@ -17,7 +17,7 @@ namespace GameLogic
             GameEvent.Subscribe<SDKSceneLaunchEvent>(OnPlatformSceneLaunch);
 
             onProgress?.Invoke(0.5f, "正在准备主界面...");
-            await GameModule.UI.ShowUIAsyncAwait<DemoMainUI>();
+            await GameModule.UI.ShowUIAsyncAwait<GameMainUI>();
             onProgress?.Invoke(1.0f, "欢迎进入游戏！");
         }
 

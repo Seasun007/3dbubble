@@ -13,7 +13,14 @@ namespace HexBubble
         [SerializeField] private HexGridLayout layout;
         [SerializeField] private BallPool pool;
         [SerializeField] private BallLauncher launcher;
+        [SerializeField] private BallDetachManager detachManager;
 
+        [Header("球阵生成尺寸")]
+        [SerializeField, Min(0.01f)]
+        private float ballScale = 1f;
+
+        [SerializeField, Min(1f)]
+        private float spacingMultiplier = 1.01f;
         private void Start()
         {
             LoadLevel(jsonFileName);
@@ -44,8 +51,12 @@ namespace HexBubble
 
             grid.InitializeDimensions(data.height, data.width);
 
-            float ballSize = 1.0f;
-            layout.SetSpacing(ballSize);
+            // 根据球体缩放计算网格间距
+            float ballDiameter = ballScale;
+
+            float spacing = ballDiameter * spacingMultiplier;
+
+            layout.SetSpacing(spacing);
 
             for (int r = 0; r < data.height; r++)
             {
@@ -56,7 +67,7 @@ namespace HexBubble
                     if (colorIndex >= 0)
                     {
                         BallView ball = pool.Get(colorIndex);
-                        ball.transform.localScale = Vector3.one * ballSize;
+                        ball.transform.localScale = Vector3.one * ballScale;
                         grid.TryPlaceBall(ball, new GridPosition(r, c));
                     }
                 }
@@ -64,6 +75,33 @@ namespace HexBubble
 
             // 改为 int 索引，0代表默认第一种颜色
             launcher.OnRoundResolved();
+        }
+        /// <summary>
+        /// 重新开始当前关卡，不重新加载场景。
+        /// </summary>
+        public void RestartLevel()
+        {
+            Debug.Log("[LevelManager] 开始重新开始关卡");
+
+            // 1. 清理正在掉落的球和等待操作
+            if (detachManager == null)
+                detachManager = FindObjectOfType<BallDetachManager>();
+
+            if (detachManager != null)
+                detachManager.ResetForRestart();
+
+            // 2. 重置发射器
+            if (launcher != null)
+                launcher.ResetForRestart();
+
+            // 3. 清理旧球阵
+            if (grid != null)
+                grid.ClearBalls(pool);
+
+            // 4. 使用原来的关卡加载方法重新生成
+            LoadLevel(jsonFileName);
+
+            Debug.Log("[LevelManager] 关卡重新开始完成");
         }
     }
 }

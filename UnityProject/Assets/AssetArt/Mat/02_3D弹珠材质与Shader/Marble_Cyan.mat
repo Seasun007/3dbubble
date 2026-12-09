@@ -1,0 +1,51 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Marble_Cyan
+  m_Shader: {fileID: 4800000, guid: a1b2c3d4e5f6478990123456789abc01, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords:
+  - _USEVIEWSPACELIGHT_ON
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs: []
+    m_Ints: []
+    m_Floats:
+    - _BottomAO: 0.45
+    - _BounceIntensity: 0.24
+    - _CoatIntensity: 0.16
+    - _CoatRoughness: 22
+    - _CrystalFactor: 0.65
+    - _DiffuseWrap: 0.5
+    - _EdgeDarkening: 0.55
+    - _MetallicFactor: 0
+    - _RimIntensity: 0
+    - _RimPower: 2.4
+    - _ShadowSharpness: 1.65
+    - _SpecIntensity: 0.82
+    - _SpecSize: 0.022
+    - _SpecSmoothness: 0.028
+    - _UseViewSpaceLight: 1
+    m_Colors:
+    - _BottomAOColor: {r: 0.03, g: 0.18, b: 0.35, a: 1}
+    - _Color: {r: 0.18, g: 0.72, b: 0.92, a: 1}
+    - _CustomLightDir: {r: -0.42, g: 0.58, b: -0.7, a: 0}
+    - _RimColor: {r: 0.58, g: 0.9, b: 1, a: 1}
+    - _ShadowColor: {r: 0.04, g: 0.3, b: 0.58, a: 1}
+    - _SpecColor1: {r: 1, g: 1, b: 1, a: 1}
+  m_BuildTextureStacks: []

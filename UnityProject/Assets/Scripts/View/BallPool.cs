@@ -48,6 +48,17 @@ namespace HexBubble
 
             view.gameObject.SetActive(true);
             view.transform.SetParent(null, false);
+            // 重新生成时恢复 GridBall Layer
+            int gridLayer = LayerMask.NameToLayer("GridBall");
+
+            if (gridLayer == -1)
+            {
+                Debug.LogError("没有找到 GridBall Layer！");
+            }
+            else
+            {
+                SetLayerRecursively(view.gameObject, gridLayer);
+            }
 
             // 不销毁组件，只重置状态
             ProjectileController proj =
@@ -101,7 +112,15 @@ namespace HexBubble
 
             return view;
         }
+        private void SetLayerRecursively(GameObject obj, int layer)
+        {
+            obj.layer = layer;
 
+            foreach (Transform child in obj.transform)
+            {
+                SetLayerRecursively(child.gameObject, layer);
+            }
+        }
         public void Release(BallView view)
         {
             if (view == null)

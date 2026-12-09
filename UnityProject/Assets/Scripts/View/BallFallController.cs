@@ -12,35 +12,72 @@ namespace HexBubble
         [SerializeField]
         private HexGridLayout gridLayout;
 
-        [Header("定向移动设置")]
-        [Tooltip("同色消除球沿斜面法线移动的距离")]
-        [SerializeField]
-        private float popDistance = 0.8f;
-
-        [Tooltip("定向移动所需时间")]
-        [SerializeField]
-        private float popDuration = 0.2f;
-
-        [Tooltip("到达目标位置后的停留时间")]
-        [SerializeField]
-        private float popStayDuration = 0.5f;
-
-        [Header("斜面脱离设置")]
-        [Tooltip("定向移动结束后，沿斜面向下的初始速度")]
+        [Header("脱离冲击设置")]
+        [Tooltip("球沿斜面法线脱离球阵的距离")]
         [SerializeField, Min(0f)]
-        private float downSlopeSpeed = 2f;
+        private float detachDistance = 0.22f;
+
+        [Tooltip("脱离动作持续时间")]
+        [SerializeField, Min(0.01f)]
+        private float detachDuration = 0.18f;
+
+        [Tooltip("脱离动画曲线，允许轻微超过目标位置后回落")]
+        [SerializeField]
+        private AnimationCurve detachCurve =
+            new AnimationCurve(
+                new Keyframe(0f, 0f),
+                new Keyframe(0.7f, 1.08f),
+                new Keyframe(1f, 1f)
+            );
+
+        [Tooltip("脱离结束时沿法线向外的冲击速度")]
+        [SerializeField, Min(0f)]
+        private float detachImpulse = 0.8f;
+
+        [Tooltip("脱离时球体最大缩放倍率")]
+        [SerializeField, Range(1f, 1.2f)]
+        private float scalePulseMultiplier = 1.08f;
+
+        [Header("斜面掉落设置")]
+        [Tooltip("同色消除球脱离后的斜面向下速度")]
+        [SerializeField, Min(0f)]
+        private float downSlopeSpeed = 0.8f;
+
+        [Tooltip("悬空球直接掉落的初始速度")]
+        [SerializeField, Min(0f)]
+        private float directFallSpeed = 0.4f;
+
+        [Tooltip("初始滚动速度倍率")]
+        [SerializeField, Min(0f)]
+        private float rollingSpeedMultiplier = 0.65f;
+
+        [Header("消除反馈")]
+        [Tooltip("可选：消除时播放的粒子预制体")]
+        [SerializeField]
+        private ParticleSystem popEffectPrefab;
+
+        [Tooltip("可选：消除音效")]
+        [SerializeField]
+        private AudioClip popClip;
+
+        [Tooltip("播放音效的 AudioSource")]
+        [SerializeField]
+        private AudioSource audioSource;
+
+        [SerializeField, Range(0f, 1f)]
+        private float popVolume = 0.8f;
 
         [Header("掉落设置")]
-        [SerializeField]
+        [SerializeField, Min(0.1f)]
         private float maxFallLifeTime = 45f;
 
-        [SerializeField]
+        [SerializeField, Min(0f)]
         private float stuckDuration = 8f;
 
-        [SerializeField]
+        [SerializeField, Min(0f)]
         private float stuckVelocityThreshold = 0.08f;
 
-        [SerializeField]
+        [SerializeField, Min(0f)]
         private float stuckAngularThreshold = 0.08f;
 
         [Header("物理设置")]
@@ -61,17 +98,17 @@ namespace HexBubble
 
         private float lifeTimer;
         private float stuckTimer;
-
-        private float popTimer;
-        private float popStayTimer;
+        private float detachTimer;
 
         private bool isFalling;
-        private bool isPopping;
-        private bool isWaitingAtPopTarget;
+        private bool isDetaching;
 
-        private Vector3 popStartPosition;
-        private Vector3 popTargetPosition;
-        private Vector3 movementDirection;
+        private Vector3 detachStartPosition;
+        private Vector3 detachTargetPosition;
+        private Vector3 detachNormal;
+        private Vector3 detachDownDirection;
+
+        private Vector3 originalLocalScale;
 
         public event Action<BallView> OnFallFinished;
 
@@ -80,6 +117,11 @@ namespace HexBubble
             body = GetComponent<Rigidbody>();
             ballCollider = GetComponent<Collider>();
             ballView = GetComponent<BallView>();
+
+            if (audioSource == null)
+                audioSource = GetComponent<AudioSource>();
+
+            originalLocalScale = transform.localScale;
 
             enabled = false;
         }
@@ -95,34 +137,33 @@ namespace HexBubble
             if (ballView == null)
                 ballView = GetComponent<BallView>();
 
-            // 自动获取场景中的 HexGridLayout
+            if (audioSource == null)
+                audioSource = GetComponent<AudioSource>();
+
             if (gridLayout == null)
                 gridLayout = FindObjectOfType<HexGridLayout>();
 
             if (gridLayout == null)
             {
                 Debug.LogError(
-                    $"[BallFallController] {name} 找不到场景中的 HexGridLayout！"
+                    $"[BallFallController] {name} 找不到 HexGridLayout！"
                 );
             }
         }
 
-        // 获取斜面法线
         private Vector3 GetSurfaceNormal()
         {
             if (gridLayout == null)
-            {
-                Debug.LogWarning(
-                    $"[BallFallController] {name} 没有设置 GridLayout，暂时使用世界向上方向"
-                );
-
                 return Vector3.up;
-            }
 
-            return gridLayout.SurfaceNormal.normalized;
+            Vector3 normal = gridLayout.SurfaceNormal;
+
+            if (normal.sqrMagnitude < 0.001f)
+                return Vector3.up;
+
+            return normal.normalized;
         }
 
-        // 获取斜面向下方向
         private Vector3 GetDownSlopeDirection()
         {
             Vector3 normal = GetSurfaceNormal();
@@ -139,8 +180,7 @@ namespace HexBubble
         }
 
         /// <summary>
-        /// 同色消除球：
-        /// 定向移动 -> 停留 -> 沿斜面向下移动 -> 开启自由掉落。
+        /// 同色球：先脱离球阵，再进入自然物理掉落。
         /// </summary>
         public void PopAndFall(Vector3 hitCenter)
         {
@@ -150,48 +190,34 @@ namespace HexBubble
                 return;
 
             if (body == null || ballCollider == null)
-            {
-                Debug.LogError(
-                    $"[BallFallController] {name} 缺少 Rigidbody 或 Collider"
-                );
                 return;
-            }
 
             PrepareCollider();
 
-            movementDirection = GetSurfaceNormal();
+            originalLocalScale = transform.localScale;
 
-            if (movementDirection.sqrMagnitude < 0.001f)
-                movementDirection = Vector3.up;
+            detachNormal = GetSurfaceNormal();
+            detachDownDirection = GetDownSlopeDirection();
 
-            movementDirection.Normalize();
-
-            // 清理速度，进入 Kinematic 定向移动状态
             SetKinematicAndClearVelocity();
 
-            popStartPosition = body.position;
+            detachStartPosition = body.position;
 
-            popTargetPosition =
-                popStartPosition + movementDirection * popDistance;
+            detachTargetPosition =
+                detachStartPosition +
+                detachNormal * detachDistance;
 
-            popTimer = 0f;
-            popStayTimer = 0f;
+            detachTimer = 0f;
 
             BeginFallState();
 
-            isPopping = true;
-            isWaitingAtPopTarget = false;
+            isDetaching = true;
 
-            Debug.Log(
-                $"[同色球弹出开始] {name} " +
-                $"方向={movementDirection:F3} " +
-                $"距离={popDistance}"
-            );
+            PlayPopFeedback();
         }
 
         /// <summary>
-        /// 悬空球：
-        /// 不执行定向移动，直接开启重力。
+        /// 悬空球直接进入物理掉落。
         /// </summary>
         public void FallDirectly()
         {
@@ -201,30 +227,22 @@ namespace HexBubble
                 return;
 
             if (body == null || ballCollider == null)
-            {
-                Debug.LogError(
-                    $"[BallFallController] {name} 缺少 Rigidbody 或 Collider"
-                );
                 return;
-            }
 
             PrepareCollider();
 
+            originalLocalScale = transform.localScale;
+
             BeginFallState();
 
-            isPopping = false;
-            isWaitingAtPopTarget = false;
+            isDetaching = false;
 
-            EnableDynamicGravity();
-
-            Debug.Log(
-                $"[悬空球直接掉落] {name}"
+            StartPhysicalFall(
+                directFallSpeed,
+                Vector3.zero
             );
         }
 
-        /// <summary>
-        /// 初始化掉落计时。
-        /// </summary>
         private void BeginFallState()
         {
             isFalling = true;
@@ -235,36 +253,154 @@ namespace HexBubble
             enabled = true;
         }
 
-        /// <summary>
-        /// 确保碰撞体可正常参与物理碰撞。
-        /// </summary>
         private void PrepareCollider()
         {
             ballCollider.enabled = true;
             ballCollider.isTrigger = false;
         }
 
-        /// <summary>
-        /// 清理刚体速度并切换为 Kinematic。
-        /// </summary>
         private void SetKinematicAndClearVelocity()
         {
             body.isKinematic = false;
 
             body.velocity = Vector3.zero;
-            if (!body.isKinematic)
-            {
-                body.angularVelocity = Vector3.zero;
-            }
+            body.angularVelocity = Vector3.zero;
 
             body.useGravity = false;
             body.isKinematic = true;
             body.detectCollisions = true;
         }
 
+        private void PlayPopFeedback()
+        {
+            if (popEffectPrefab != null)
+            {
+                ParticleSystem effect = Instantiate(
+                    popEffectPrefab,
+                    body.position,
+                    Quaternion.LookRotation(detachNormal)
+                );
+
+                effect.Play();
+
+                Destroy(effect.gameObject, 4f);
+            }
+
+            if (popClip != null && audioSource != null)
+            {
+                audioSource.PlayOneShot(popClip, popVolume);
+            }
+        }
+
         /// <summary>
-        /// 开启 Dynamic 和重力。
+        /// Kinematic 阶段：快速脱离球阵，产生轻微回弹。
         /// </summary>
+        private void UpdateDetach()
+        {
+            detachTimer += Time.fixedDeltaTime;
+
+            float duration = Mathf.Max(
+                0.01f,
+                detachDuration
+            );
+
+            float t = Mathf.Clamp01(
+                detachTimer / duration
+            );
+
+            float curveValue = detachCurve != null
+                ? detachCurve.Evaluate(t)
+                : Mathf.SmoothStep(0f, 1f, t);
+
+            Vector3 targetPosition = Vector3.LerpUnclamped(
+                detachStartPosition,
+                detachTargetPosition,
+                curveValue
+            );
+
+            body.MovePosition(targetPosition);
+
+            // 短暂的视觉冲击：从稍微放大逐渐恢复。
+            float scaleFactor = Mathf.Lerp(
+                scalePulseMultiplier,
+                1f,
+                t
+            );
+
+            transform.localScale =
+                originalLocalScale * scaleFactor;
+
+            if (t >= 1f)
+            {
+                body.position = detachTargetPosition;
+
+                transform.localScale = originalLocalScale;
+
+                isDetaching = false;
+
+                // 脱离结束后，施加向外冲击和斜面向下速度。
+                Vector3 outwardVelocity =
+                    detachNormal * detachImpulse;
+
+                StartPhysicalFall(
+                    downSlopeSpeed,
+                    outwardVelocity
+                );
+            }
+        }
+
+        /// <summary>
+        /// 切换为 Dynamic，开启重力和自然滚动。
+        /// </summary>
+        private void StartPhysicalFall(
+            float downSpeed,
+            Vector3 outwardVelocity)
+        {
+            EnableDynamicGravity();
+
+            Vector3 downDirection = GetDownSlopeDirection();
+            Vector3 normal = GetSurfaceNormal();
+
+            Vector3 initialVelocity =
+                downDirection * downSpeed +
+                outwardVelocity;
+
+            body.velocity = initialVelocity;
+
+            // 根据球体实际半径计算滚动角速度。
+            float radius = 0.5f;
+
+            SphereCollider sphere =
+                GetComponent<SphereCollider>();
+
+            if (sphere != null)
+            {
+                Vector3 scale = transform.lossyScale;
+
+                float maxScale = Mathf.Max(
+                    Mathf.Abs(scale.x),
+                    Mathf.Abs(scale.y),
+                    Mathf.Abs(scale.z)
+                );
+
+                radius = sphere.radius * maxScale;
+            }
+
+            radius = Mathf.Max(radius, 0.01f);
+
+            Vector3 rotationAxis = Vector3.Cross(
+                normal,
+                initialVelocity
+            );
+
+            if (rotationAxis.sqrMagnitude > 0.001f)
+            {
+                body.angularVelocity =
+                    rotationAxis / radius *
+                    rollingSpeedMultiplier;
+            }
+        }
+
         private void EnableDynamicGravity()
         {
             body.isKinematic = false;
@@ -277,10 +413,7 @@ namespace HexBubble
             body.angularDrag = angularDragValue;
 
             body.velocity = Vector3.zero;
-            if (!body.isKinematic)
-            {
-                body.angularVelocity = Vector3.zero;
-            }
+            body.angularVelocity = Vector3.zero;
 
             body.WakeUp();
         }
@@ -290,91 +423,15 @@ namespace HexBubble
             if (!isFalling)
                 return;
 
-            if (isPopping)
+            if (isDetaching)
             {
-                UpdatePopMovement();
-                return;
-            }
-
-            if (isWaitingAtPopTarget)
-            {
-                UpdatePopStay();
+                UpdateDetach();
                 return;
             }
 
             UpdateFreeFall();
         }
 
-        /// <summary>
-        /// 同色球单段定向移动。
-        /// </summary>
-        private void UpdatePopMovement()
-        {
-            popTimer += Time.fixedDeltaTime;
-
-            float duration = Mathf.Max(0.01f, popDuration);
-
-            float t = Mathf.Clamp01(popTimer / duration);
-
-            float smoothT = Mathf.SmoothStep(0f, 1f, t);
-
-            Vector3 position = Vector3.Lerp(
-                popStartPosition,
-                popTargetPosition,
-                smoothT
-            );
-
-            body.MovePosition(position);
-
-            if (t >= 1f)
-            {
-                body.position = popTargetPosition;
-
-                isPopping = false;
-                isWaitingAtPopTarget = true;
-
-                popStayTimer = 0f;
-
-                Debug.Log(
-                    $"[同色球定向移动完成] {name}"
-                );
-            }
-        }
-
-        /// <summary>
-        /// 定向移动结束后的停留。
-        /// </summary>
-        private void UpdatePopStay()
-        {
-            popStayTimer += Time.fixedDeltaTime;
-
-            if (popStayTimer >= popStayDuration)
-            {
-                isWaitingAtPopTarget = false;
-
-                // 先开启 Dynamic 和重力
-                EnableDynamicGravity();
-
-                // 再赋予斜面向下的初速度
-                Vector3 downDirection = GetDownSlopeDirection();
-
-                if (downDirection.sqrMagnitude > 0.001f)
-                {
-                    body.velocity =
-                        downDirection * downSlopeSpeed;
-                }
-
-                Debug.Log(
-                    $"[同色球开启斜面掉落] {name} " +
-                    $"方向={downDirection:F3} " +
-                    $"速度={downSlopeSpeed}"
-                );
-            }
-        }
-
-        /// <summary>
-        /// 自由掉落期间的计时。
-        /// </summary>
         private void UpdateFreeFall()
         {
             lifeTimer -= Time.fixedDeltaTime;
@@ -388,9 +445,6 @@ namespace HexBubble
             CheckStuck();
         }
 
-        /// <summary>
-        /// 检查是否长时间停止运动。
-        /// </summary>
         private void CheckStuck()
         {
             bool isMoving =
@@ -410,13 +464,7 @@ namespace HexBubble
             stuckTimer += Time.fixedDeltaTime;
 
             if (stuckTimer >= stuckDuration)
-            {
-                Debug.Log(
-                    $"[掉落球回收] {name} 长时间停止运动"
-                );
-
                 FinishFall();
-            }
         }
 
         /// <summary>
@@ -428,8 +476,9 @@ namespace HexBubble
                 return;
 
             isFalling = false;
-            isPopping = false;
-            isWaitingAtPopTarget = false;
+            isDetaching = false;
+
+            transform.localScale = originalLocalScale;
 
             enabled = false;
 
@@ -440,8 +489,10 @@ namespace HexBubble
         private void OnDisable()
         {
             isFalling = false;
-            isPopping = false;
-            isWaitingAtPopTarget = false;
+            isDetaching = false;
+
+            if (originalLocalScale != Vector3.zero)
+                transform.localScale = originalLocalScale;
         }
     }
 }
