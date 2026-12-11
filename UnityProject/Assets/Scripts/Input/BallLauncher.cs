@@ -12,6 +12,17 @@ namespace HexBubble
         [SerializeField] private AimPlaneController planeController;
         [SerializeField] private BallMatchManager matchManager;
         [SerializeField] private BallPool pool;
+        [SerializeField] private BallGrid grid;
+
+        [Header("Color Selection")]
+        [Tooltip("按球阵中剩余球色占比加权抽取发射球，避免发出场上没有的球色")]
+        [SerializeField] private bool useWeightedColor = true;
+
+        [Tooltip("加权抽取时给每种剩余颜色保底的最小权重，防止稀有颜色永远抽不到")]
+        [SerializeField, Min(0.01f)] private float minColorWeight = 0.6f;
+
+        [Tooltip("关闭加权抽取时使用的颜色总数")]
+        [SerializeField, Min(1)] private int totalColors = 6;
 
         [Header("Projectile Settings")]
         [SerializeField] private float projectileSpeed = 15f;
@@ -59,13 +70,77 @@ namespace HexBubble
         private Queue<BallView> waitingBalls =
             new Queue<BallView>();
 
-        private int totalColors = 6;
+        // 颜色权重缓存，避免每发球都遍历整张球阵
+        private readonly Dictionary<int, int> colorCounts =
+            new Dictionary<int, int>();
+
+        private readonly List<int> colorKeys =
+            new List<int>();
+
+        private bool colorCacheDirty = true;
 
         public bool CanShoot =>
             ready &&
             !isAnimatingQueue &&
             remainingShots > 0 &&
             waitingBalls.Count > 0;
+
+        /// <summary>是否还有剩余弹药。</summary>
+        public bool HasAmmo => remainingShots > 0;
+
+        /// <summary>剩余弹药数量，供 UI 显示。</summary>
+        public int RemainingShots => remainingShots;
+
+        /// <summary>本局初始弹药上限。</summary>
+        public int InitialShotCount => initialShotCount;
+
+        /// <summary>
+        /// 当前主球（即将发射的那颗）的颜色索引。
+        /// 取不到时返回 -1，调用方应自行决定兜底颜色
+        /// （注意 -1 同时也是奖励球的 BonusColorIndex，
+        ///  但奖励球永远不会进入发射队列，所以这里不会有歧义）。
+        /// 供瞄准线按球色染色使用。
+        /// </summary>
+        public int CurrentBallColorType
+        {
+            get
+            {
+                if (waitingBalls.Count == 0)
+                    return -1;
+
+                BallView mainBall = waitingBalls.Peek();
+
+                return mainBall != null ? mainBall.ColorType : -1;
+            }
+        }
+
+        /// <summary>
+        /// 按颜色索引取该颜色的代表色。
+        /// 优先从球池的 BallColorConfig 里取材质主色，
+        /// 这样瞄准线颜色和球体颜色永远一致。
+        /// 索引 &lt; 0 时返回 false，由调用方使用兜底色。
+        /// </summary>
+        public bool TryGetColorOfType(int colorType, out Color color)
+        {
+            color = Color.white;
+
+            if (colorType < 0 || pool == null)
+                return false;
+
+            return pool.TryGetColorOfType(colorType, out color);
+        }
+
+        /// <summary>
+        /// 是否有一发球正在飞行 / 尚未结算。
+        /// 供 GameFlow 判断「弹药耗尽」时避免误判。
+        /// </summary>
+        public bool IsRoundResolving => !ready || isAnimatingQueue;
+
+        private void Awake()
+        {
+            if (grid == null)
+                grid = FindObjectOfType<BallGrid>();
+        }
 
         private void Start()
         {
@@ -82,7 +157,7 @@ namespace HexBubble
             if (pool == null)
                 return;
 
-            int randomColor = Random.Range(0, totalColors);
+            int randomColor = PickNextColor();
 
             BallView newBall = pool.Get(randomColor);
 
@@ -108,6 +183,104 @@ namespace HexBubble
                 Vector3.one * backupBallScale;
 
             waitingBalls.Enqueue(newBall);
+        }
+
+        /// <summary>
+        /// 选择下一发球的颜色。
+        /// 加权模式下按球阵剩余各色球的数量占比抽取：
+        /// 场上剩得多的颜色更容易被发到，已清空的颜色不会再出现。
+        /// </summary>
+        private int PickNextColor()
+        {
+            if (!useWeightedColor || grid == null)
+                return Random.Range(0, Mathf.Max(1, totalColors));
+
+            RefreshColorCache();
+
+            if (colorKeys.Count == 0)
+                return Random.Range(0, Mathf.Max(1, totalColors));
+
+            float totalWeight = 0f;
+
+            for (int i = 0; i < colorKeys.Count; i++)
+                totalWeight += GetWeight(colorCounts[colorKeys[i]]);
+
+            if (totalWeight <= 0f)
+                return colorKeys[Random.Range(0, colorKeys.Count)];
+
+            float roll = Random.value * totalWeight;
+
+            for (int i = 0; i < colorKeys.Count; i++)
+            {
+                int key = colorKeys[i];
+
+                roll -= GetWeight(colorCounts[key]);
+
+                if (roll < 0f)
+                    return key;
+            }
+
+            return colorKeys[colorKeys.Count - 1];
+        }
+
+        /// <summary>
+        /// 剩余数量越多权重越高，但保留一个最小值，
+        /// 让只剩一两个的稀有颜色也有机会被抽到。
+        /// </summary>
+        private float GetWeight(int remaining)
+        {
+            return Mathf.Max(minColorWeight, remaining);
+        }
+
+        /// <summary>
+        /// 重新统计球阵中各颜色剩余数量。
+        /// 仅在颜色缓存被标记为脏时执行，避免每发球都全表扫描。
+        /// </summary>
+        private void RefreshColorCache()
+        {
+            if (!colorCacheDirty)
+                return;
+
+            colorCacheDirty = false;
+            colorCounts.Clear();
+            colorKeys.Clear();
+
+            if (grid == null)
+            {
+                // 此时拿不到球阵，保持脏标记，下次再算，
+                // 否则会缓存一个空结果导致永远发出默认色。
+                colorCacheDirty = true;
+                return;
+            }
+
+            for (int r = 0; r < grid.RowCount; r++)
+            {
+                for (int c = 0; c < grid.ColumnCount; c++)
+                {
+                    BallView ball = grid.GetBall(new GridPosition(r, c));
+
+                    if (ball == null || ball.ColorType < 0)
+                        continue;
+
+                    if (colorCounts.TryGetValue(ball.ColorType, out int count))
+                    {
+                        colorCounts[ball.ColorType] = count + 1;
+                    }
+                    else
+                    {
+                        colorCounts.Add(ball.ColorType, 1);
+                        colorKeys.Add(ball.ColorType);
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// 标记颜色缓存失效。消除、吸附、重开关卡后都需要调用。
+        /// </summary>
+        public void InvalidateColorCache()
+        {
+            colorCacheDirty = true;
         }
 
         /// <summary>
@@ -614,6 +787,9 @@ namespace HexBubble
 
             // 恢复初始发射次数
             remainingShots = initialShotCount;
+
+            // 重开后球色分布已变化，强制重算权重
+            InvalidateColorCache();
 
             Debug.Log("[BallLauncher] 发射器重置完成");
         }

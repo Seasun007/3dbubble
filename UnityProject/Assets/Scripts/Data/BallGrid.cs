@@ -196,6 +196,31 @@ namespace HexBubble
             return count;
         }
 
+        /// <summary>
+        /// 统计不满足指定条件的球数量。
+        /// 用于「普通球还剩多少」这类查询，避免每帧分配集合。
+        /// </summary>
+        public int CountBallsWhereNot(System.Predicate<BallView> isExcluded)
+        {
+            if (cells == null || isExcluded == null)
+                return CountBalls();
+
+            int count = 0;
+
+            for (int r = 0; r < rowCount; r++)
+            {
+                for (int c = 0; c < columnCount; c++)
+                {
+                    BallView ball = cells[r, c];
+
+                    if (ball != null && !isExcluded(ball))
+                        count++;
+                }
+            }
+
+            return count;
+        }
+
         public Vector3 GetWorldPosition(GridPosition pos)
         {
             return layout != null
@@ -320,6 +345,98 @@ namespace HexBubble
             Debug.Log(
                 $"[BallGrid] 球阵后移一行，当前行数={rowCount}"
             );
+        }
+
+        /// <summary>
+        /// 在球阵顶部（行 0 之前，最远离发射口的一侧）插入若干空行。
+        ///
+        /// 行号方向：GetLocalPosition 用 -Row * verticalSpacing，
+        /// 行号越大越靠近发射口，所以行 0 是球阵最上方/最远端，
+        /// 也就是视觉上的「最后面」。
+        ///
+        /// 插入后已有球整体下移 count 行（行号 +count），
+        /// 世界位置保持不变（原点不下移），新增的 0..count-1 行留空给奖励球。
+        /// 返回插入后的起始行号（恒为 0）。
+        /// </summary>
+        public int PrependEmptyRows(int count)
+        {
+            if (cells == null || layout == null || count <= 0)
+                return 0;
+
+            BallView[,] expanded =
+                new BallView[rowCount + count, columnCount];
+
+            // 已有球整体下移 count 行
+            for (int r = 0; r < rowCount; r++)
+            {
+                for (int c = 0; c < columnCount; c++)
+                {
+                    expanded[r + count, c] = cells[r, c];
+                }
+            }
+
+            cells = expanded;
+            rowCount += count;
+
+            // 已有球的行号变了（+count），但世界位置要保持在原处，
+            // 因此把原点整体上移 count 行来抵消行号增加带来的下移。
+            // 只改目标原点，由 StartShiftAnimation 平滑过渡（与 ShiftBackwardOneRow 一致）。
+            targetLocalOrigin.y += layout.VerticalSpacing * count;
+
+            RefreshBallWorldPositions();
+
+            StartShiftAnimation();
+
+            Debug.Log(
+                $"[BallGrid] 顶部插入 {count} 行，当前行数={rowCount}"
+            );
+
+            return 0;
+        }
+
+        /// <summary>
+        /// 在球阵末尾（行号最大的位置，最靠近发射口）追加若干空行。
+        ///
+        /// 与 ShiftBackwardOneRow 的区别：
+        /// ShiftBackwardOneRow 是「内容整体往后挪，行数+1，原点跟着上移」，
+        /// 本方法则是直接扩出末尾空行，已有球的行号与世界位置都保持不变，
+        /// 原点无需移动，适合用来放奖励球。
+        ///
+        /// 返回追加后的起始行号（即追加前的最末行 + 1）。
+        /// </summary>
+        public int AppendEmptyRows(int count)
+        {
+            if (cells == null || layout == null || count <= 0)
+                return rowCount;
+
+            int startRow = rowCount;
+
+            BallView[,] expanded =
+                new BallView[rowCount + count, columnCount];
+
+            for (int r = 0; r < rowCount; r++)
+            {
+                for (int c = 0; c < columnCount; c++)
+                {
+                    expanded[r, c] = cells[r, c];
+                }
+            }
+
+            cells = expanded;
+            rowCount += count;
+
+            // 行号向下增长（GetLocalPosition 里是 -Row * verticalSpacing），
+            // 追加的行自然落在更靠下的位置，已有球的行号不变、位置也不变，
+            // 所以原点不需要移动。
+            RefreshBallWorldPositions();
+
+            StartShiftAnimation();
+
+            Debug.Log(
+                $"[BallGrid] 末尾追加 {count} 行，起始行={startRow}，当前行数={rowCount}"
+            );
+
+            return startRow;
         }
 
         public void RequestShiftForward()

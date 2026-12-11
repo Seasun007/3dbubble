@@ -25,9 +25,9 @@ namespace GameLogic
 			_textTitle = FindChildComponent<Text>("m_rectContent/m_textTitle");
 			_btnClose = FindChildComponent<Button>("m_rectContent/m_btnClose");
 			_btnMusic = FindChildComponent<Button>("m_rectContent/m_btnMusic");
-			_textTitleMusic = FindChildComponent<Text>("m_rectContent/m_textTitleMusic");
+			_textTitleMusic = FindChildComponent<Text>("m_rectContent/m_btnMusic/m_textTitleMusic");
 			_btnSound = FindChildComponent<Button>("m_rectContent/m_btnSound");
-			_textTitleSound = FindChildComponent<Text>("m_rectContent/m_textTitleSound");
+			_textTitleSound = FindChildComponent<Text>("m_rectContent/m_btnSound/m_textTitleSound");
 			_btnRetry = FindChildComponent<Button>("m_rectContent/m_btnRetry");
 			_btnBack = FindChildComponent<Button>("m_rectContent/m_btnBack");
 			_btnClose.onClick.RemoveAllListeners();

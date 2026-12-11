@@ -121,6 +121,38 @@ namespace HexBubble
                 SetLayerRecursively(child.gameObject, layer);
             }
         }
+
+        /// <summary>
+        /// 按颜色索引取该颜色的代表色。
+        /// 直接读 BallColorConfig 里材质的 _Color，
+        /// 保证瞄准线、UI 等外部表现和球体颜色完全一致。
+        /// </summary>
+        public bool TryGetColorOfType(int colorIndex, out Color color)
+        {
+            color = Color.white;
+
+            if (colorIndex < 0 ||
+                colorConfig == null ||
+                colorIndex >= colorConfig.colors.Count)
+            {
+                return false;
+            }
+
+            Material mat = colorConfig.colors[colorIndex].material;
+
+            if (mat == null)
+                return false;
+
+            // Standard / URP 的主色属性名不同，两个都尝试
+            if (mat.HasProperty("_Color"))
+                color = mat.GetColor("_Color");
+            else if (mat.HasProperty("_BaseColor"))
+                color = mat.GetColor("_BaseColor");
+            else
+                color = mat.color;
+
+            return true;
+        }
         public void Release(BallView view)
         {
             if (view == null)

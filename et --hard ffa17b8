@@ -1,0 +1,39 @@
+[33m92afc49[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mproject[m[33m, [m[1;31morigin/project[m[33m)[m HEAD@{0}: reset: moving to 92afc49199ee2d157a618545c3e8ed73fd47fe5d
+[33mffa17b8[m HEAD@{1}: reset: moving to ffa17b8fbe8425b2764e79a38962a150e1f7b962
+[33m8c442ad[m HEAD@{2}: revert: Revert "简易UI"
+[33mffa17b8[m HEAD@{3}: commit: 简易UI
+[33m92afc49[m[33m ([m[1;36mHEAD[m[33m -> [m[1;32mproject[m[33m, [m[1;31morigin/project[m[33m)[m HEAD@{4}: commit: 已完成基础模块搭建
+[33m0a7a3bb[m HEAD@{5}: commit: 球阵移动已做完，同色球弹出，掉落会被场景中的球挡，还有需要修掉落后再触发移动
+[33mb83e22f[m HEAD@{6}: commit: 实现换弹和轨迹预测
+[33me013b99[m HEAD@{7}: commit: 简易UI
+[33ma5e3264[m HEAD@{8}: commit: 游戏逻辑代码
+[33m2b9591a[m HEAD@{9}: checkout: moving from frameworkdev to project
+[33m204cc28[m[33m ([m[1;32mframeworkdev[m[33m)[m HEAD@{10}: reset: moving to HEAD
+[33m204cc28[m[33m ([m[1;32mframeworkdev[m[33m)[m HEAD@{11}: checkout: moving from project to frameworkdev
+[33m2b9591a[m HEAD@{12}: checkout: moving from frameworkdev to project
+[33m204cc28[m[33m ([m[1;32mframeworkdev[m[33m)[m HEAD@{13}: checkout: moving from project to frameworkdev
+[33m2b9591a[m HEAD@{14}: checkout: moving from frameworkdev to project
+[33m204cc28[m[33m ([m[1;32mframeworkdev[m[33m)[m HEAD@{15}: checkout: moving from project to frameworkdev
+[33m2b9591a[m HEAD@{16}: reset: moving to HEAD
+[33m2b9591a[m HEAD@{17}: reset: moving to 2b9591ace9956d9fe8fe3fc4a0521ca367143b17
+[33ma628046[m HEAD@{18}: checkout: moving from frameworkdev to project
+[33m204cc28[m[33m ([m[1;32mframeworkdev[m[33m)[m HEAD@{19}: reset: moving to HEAD
+[33m204cc28[m[33m ([m[1;32mframeworkdev[m[33m)[m HEAD@{20}: reset: moving to 204cc2847bfc9143548cb1a3e38e5d83e554fe6d
+[33m204cc28[m[33m ([m[1;32mframeworkdev[m[33m)[m HEAD@{21}: reset: moving to 204cc2847bfc9143548cb1a3e38e5d83e554fe6d
+[33m2b9591a[m HEAD@{22}: checkout: moving from project to frameworkdev
+[33ma628046[m HEAD@{23}: commit: 游戏逻辑代码
+[33m2b9591a[m HEAD@{24}: checkout: moving from frameworkdev to project
+[33m2b9591a[m HEAD@{25}: checkout: moving from project to frameworkdev
+[33m2b9591a[m HEAD@{26}: checkout: moving from frameworkdev to project
+[33m2b9591a[m HEAD@{27}: checkout: moving from project to frameworkdev
+[33m2b9591a[m HEAD@{28}: checkout: moving from main to project
+[33m35c6327[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m, [m[1;32mmain[m[33m)[m HEAD@{29}: checkout: moving from project to main
+[33m2b9591a[m HEAD@{30}: checkout: moving from dev to project
+[33m2b9591a[m HEAD@{31}: checkout: moving from main to dev
+[33m35c6327[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m, [m[1;32mmain[m[33m)[m HEAD@{32}: checkout: moving from dev to main
+[33m35c6327[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m, [m[1;32mmain[m[33m)[m HEAD@{33}: checkout: moving from main to dev
+[33m35c6327[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m, [m[1;32mmain[m[33m)[m HEAD@{34}: checkout: moving from dev to main
+[33m35c6327[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m, [m[1;32mmain[m[33m)[m HEAD@{35}: checkout: moving from main to dev
+[33m35c6327[m[33m ([m[1;31morigin/main[m[33m, [m[1;31morigin/HEAD[m[33m, [m[1;32mmain[m[33m)[m HEAD@{36}: commit: 初始化项目
+[33m73a1e90[m HEAD@{37}: checkout: moving from main to main
+[33m73a1e90[m HEAD@{38}: branch: Created from origin/main

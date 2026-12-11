@@ -16,6 +16,14 @@ namespace HexBubble
         [SerializeField]
         private BallLauncher launcher;
 
+        [Tooltip("可选：接入后消除会参与计分。留空则不影响原有流程。")]
+        [SerializeField]
+        private BubbleGameFlow gameFlow;
+
+        [Tooltip("可选：用于区分奖励球与普通球，奖励球单独计分")]
+        [SerializeField]
+        private BonusBallManager bonusManager;
+
         public event Action<
             BallView,
             BallView,
@@ -40,6 +48,12 @@ namespace HexBubble
             if (launcher == null)
                 launcher = FindObjectOfType<BallLauncher>();
 
+            if (gameFlow == null)
+                gameFlow = FindObjectOfType<BubbleGameFlow>();
+
+            if (bonusManager == null)
+                bonusManager = FindObjectOfType<BonusBallManager>();
+
             regionFinder = new ConnectedRegionFinder(grid);
         }
 
@@ -63,6 +77,21 @@ namespace HexBubble
                 $"<color=cyan>[碰撞] 发射球={projectile.ColorType} " +
                 $"被撞球={hitBall.ColorType}</color>"
             );
+
+            // 奖励球当墙壁用：只反弹，不吸附、不匹配。
+            // 发射球的反弹由 ProjectileController 的物理反弹负责，
+            // 这里只需要把它当作一次「本回合结束」即可。
+            if (IsBonusBall(hitBall))
+            {
+                Debug.Log(
+                    "<color=yellow>[奖励球] 视为墙壁，反弹不吸附</color>"
+                );
+
+                if (launcher != null)
+                    launcher.OnRoundResolved();
+
+                return;
+            }
 
             if (projectile.ColorType != hitBall.ColorType)
             {
@@ -146,6 +175,22 @@ namespace HexBubble
             {
                 launcher.OnRoundResolved();
             }
+        }
+
+        /// <summary>
+        /// 判断是否为奖励球。奖励球只当墙壁，不参与任何消除/吸附。
+        /// </summary>
+        private bool IsBonusBall(BallView ball)
+        {
+            if (ball == null)
+                return false;
+
+            // 奖励球的颜色索引恒为 BonusColorIndex(-1)，这是最可靠的判定，
+            // 不依赖 BonusBallManager 是否已初始化。
+            if (ball.ColorType == BonusBallManager.BonusColorIndex)
+                return true;
+
+            return bonusManager != null && bonusManager.IsBonusBall(ball);
         }
 
         public void ResolveMatch(BallView centerBall)
@@ -272,6 +317,37 @@ namespace HexBubble
                 return;
             }
 
+            // 计分：奖励球单独计奖励分，其余球计入普通分
+            int normalCount = 0;
+
+            if (bonusManager == null)
+                bonusManager = FindObjectOfType<BonusBallManager>();
+
+            for (int i = 0; i < matchedBalls.Count; i++)
+            {
+                BallView ball = matchedBalls[i];
+
+                if (ball == null)
+                    continue;
+
+                if (IsBonusBall(ball))
+                {
+                    if (bonusManager != null)
+                        bonusManager.ReportBonusCleared(ball);
+                }
+                else
+                {
+                    normalCount++;
+                }
+            }
+
+            if (gameFlow != null && normalCount > 0)
+                gameFlow.ReportClear(normalCount);
+
+            // 球阵颜色分布变了，通知发射器重算权重
+            if (launcher != null)
+                launcher.InvalidateColorCache();
+
             detachManager.DetachMatchedBalls(
                 grid,
                 matchedBalls,
@@ -306,6 +382,9 @@ namespace HexBubble
             var queue =
                 new Queue<GridPosition>();
 
+            // 支撑锚点 = 行 0 上的所有球。
+            // 奖励球固定占据最上面几行，它们本身就是天花板，
+            // 必须一起作为锚点，否则奖励球下方整个球阵会被误判成悬空。
             for (int c = 0; c < grid.ColumnCount; c++)
             {
                 GridPosition pos =
@@ -367,6 +446,11 @@ namespace HexBubble
 
                         continue;
                     }
+
+                    // 奖励球不参与悬空判定：它当墙壁用，永远不掉，
+                    // 只有清空后的掉落演出才让它掉。
+                    if (ball != null && IsBonusBall(ball))
+                        continue;
 
                     if (ball != null &&
                         !supported.Contains(pos))

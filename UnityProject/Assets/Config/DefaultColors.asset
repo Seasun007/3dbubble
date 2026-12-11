@@ -18,7 +18,7 @@ MonoBehaviour:
   - colorName: 
     material: {fileID: 2100000, guid: a1b2c3d4e5f6478990123456789abc15, type: 2}
   - colorName: 
-    material: {fileID: 2100000, guid: a1b2c3d4e5f6478990123456789abc16, type: 2}
+    material: {fileID: 2100000, guid: 1ff508601634aa746a21d05f7416ba74, type: 2}
   - colorName: 
     material: {fileID: 2100000, guid: a1b2c3d4e5f6478990123456789abc14, type: 2}
   - colorName: 
