@@ -33,6 +33,7 @@ Material:
     - _CrystalFactor: 0
     - _DiffuseWrap: 0.5
     - _EdgeDarkening: 0.55
+    - _GlossReflection: 1
     - _MetallicFactor: 0
     - _RimIntensity: 0
     - _RimPower: 2.4

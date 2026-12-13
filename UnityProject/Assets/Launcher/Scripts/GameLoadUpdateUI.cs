@@ -12,11 +12,13 @@ namespace Launcher
 		#region 脚本工具生成的代码
 
 		private Slider _sliderPro;
+		private Text _textPercent;
 		private Text _textTips;
 
 		protected override void ScriptGenerator()
 		{
 			_sliderPro = FindChildComponent<Slider>("m_sliderPro");
+			_textPercent = FindChildComponent<Text>("m_sliderPro/m_textPercent");
 			_textTips = FindChildComponent<Text>("m_textTips");
 			
 		}
@@ -42,7 +44,9 @@ namespace Launcher
 
         private void RefreshUI(float progress, string tips)
         {
-            if (_sliderPro != null) _sliderPro.value = progress;
+            float clamped = Mathf.Clamp01(progress);
+            if (_sliderPro != null) _sliderPro.value = clamped;
+            if (_textPercent != null) _textPercent.text = $"{Mathf.RoundToInt(clamped * 100f)}%";
             if (_textTips != null && !string.IsNullOrEmpty(tips)) _textTips.text = tips;
         }
 

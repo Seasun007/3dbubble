@@ -1,0 +1,51 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Peg_BodyAmber
+  m_Shader: {fileID: 4800000, guid: a1b2c3d4e5f6478990123456789abc01, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs: []
+    m_Ints: []
+    m_Floats:
+    - _BottomAO: 0.42
+    - _BounceIntensity: 0.3
+    - _CoatIntensity: 0.32
+    - _CoatRoughness: 16
+    - _CrystalFactor: 0
+    - _DiffuseWrap: 0.56
+    - _EdgeDarkening: 0.3
+    - _GlossReflection: 0.85
+    - _MetallicFactor: 0
+    - _RimIntensity: 0.24
+    - _RimPower: 2.5
+    - _ShadowSharpness: 1.3
+    - _SpecIntensity: 0.62
+    - _SpecSize: 0.035
+    - _SpecSmoothness: 0.04
+    - _UseViewSpaceLight: 1
+    m_Colors:
+    - _BottomAOColor: {r: 0.42, g: 0.16, b: 0.02, a: 1}
+    - _Color: {r: 0.96, g: 0.64, b: 0.07, a: 1}
+    - _CustomLightDir: {r: -0.28, g: 0.65, b: -0.7, a: 0}
+    - _RimColor: {r: 1, g: 0.84, b: 0.28, a: 1}
+    - _ShadowColor: {r: 0.72, g: 0.33, b: 0.02, a: 1}
+    - _SpecColor1: {r: 1, g: 0.98, b: 0.86, a: 1}
+  m_BuildTextureStacks: []

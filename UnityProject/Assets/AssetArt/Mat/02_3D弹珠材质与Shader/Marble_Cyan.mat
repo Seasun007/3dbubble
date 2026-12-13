@@ -32,6 +32,6 @@ Material:
     - _BottomAOColor: {r: 0.03, g: 0.18, b: 0.35, a: 1}
     - _Color: {r: 0.18, g: 0.72, b: 0.92, a: 1}
     - _RimColor: {r: 0.58, g: 0.9, b: 1, a: 1}
-    - _ShadowColor: {r: 0.04, g: 0.3, b: 0.58, a: 1}
+    - _ShadowColor: {r: 0, g: 0.10700039, b: 0.6037736, a: 1}
     - _SpecColor1: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []

@@ -1,16 +1,34 @@
 
+using System;
 using UnityEngine;
 
 namespace HexBubble
 {
     public class BasketController : MonoBehaviour
     {
+        /// <summary>任一球落入底部收集区时触发（参数为球的世界坐标）。</summary>
+        public static event Action<Vector3> BallCollected;
+
         [SerializeField]
         private BallPool pool;
 
         [Tooltip("可选：接入后奖励球掉进篮子会被计为收集")]
         [SerializeField]
         private BonusBallManager bonusManager;
+
+        [Tooltip("可选：接入对应的 3D 篮筐受击弹性动画")]
+        [SerializeField]
+        private BasketCrateBounce bounceFeedback;
+
+        public void Configure(
+            BallPool targetPool,
+            BonusBallManager targetBonusManager,
+            BasketCrateBounce targetBounce = null)
+        {
+            pool = targetPool;
+            bonusManager = targetBonusManager;
+            bounceFeedback = targetBounce;
+        }
 
         private void Awake()
         {
@@ -72,8 +90,28 @@ namespace HexBubble
                     $"<color=green>[篮子] 收集球: {ball.name}</color>");
             }
 
-            // 统一交给对象池回收
-            pool.Release(ball);
+            BallCollected?.Invoke(ball.transform.position);
+
+            if (bounceFeedback != null)
+            {
+                float localX = transform.InverseTransformPoint(ball.transform.position).x;
+                bounceFeedback.PlayBounce(localX);
+            }
+
+            // 若球正在由 BallFallController 控制掉落，优先走 FinishFall() 统一清理状态、解绑回调并由管理方回池；
+            // 若回池未在回调中执行（或没有掉落控制器），再由篮子兜底直接回池。
+            BallFallController fallController =
+                ball.GetComponent<BallFallController>();
+
+            if (fallController != null && fallController.IsFalling)
+            {
+                fallController.FinishFall();
+            }
+
+            if (!ball.IsReleased)
+            {
+                pool.Release(ball);
+            }
         }
     }
 }

@@ -26,6 +26,15 @@ namespace HexBubble
         [Tooltip("当前主球颜色来源。留空则自动查找场景中的 BallLauncher")]
         [SerializeField] private BallLauncher launcher;
 
+        [Tooltip("可选：用于预判并高亮显示碰球后的吸附目标格")]
+        [SerializeField] private BallGrid grid;
+
+        [Tooltip("可选：用于与实际吸附完全一致的目标格预测。留空则自动查找")]
+        [SerializeField] private ColorAttachSystem attachSystem;
+
+        [Tooltip("可选：用于判断命中是否直接触发同色消除。留空则自动查找")]
+        [SerializeField] private BallMatchManager matchManager;
+
         [Header("Prediction")]
         [SerializeField] private float sampleDistance = 0.05f;
         [SerializeField] private int maxSamples = 600;
@@ -78,14 +87,46 @@ namespace HexBubble
         [Tooltip("大点外圈半透明光晕的放大倍数，1 = 不画光晕")]
         [SerializeField, Range(1f, 3f)] private float keyDotGlowScale = 1.5f;
 
-        /// <summary>轨迹折线点缓存。</summary>
-        private readonly List<Vector3> points = new List<Vector3>(256);
+        [Header("Glow & Animation Style")]
+        [Tooltip("核心光束最小世界宽度，保证在远视角下依然足够粗壮醒目")]
+        [SerializeField, Range(0.05f, 0.5f)] private float minCoreLineWidth = 0.16f;
+
+        [Tooltip("线条视觉加粗倍率，确保在不同分辨率下清晰醒目")]
+        [SerializeField, Range(1f, 12f)] private float visualWidthBoost = 6.5f;
+
+        [Tooltip("外层柔光宽度相对核心线宽的倍率")]
+        [SerializeField, Range(1.2f, 5f)] private float glowWidthMultiplier = 2.8f;
+
+        [Tooltip("外层柔光透明度")]
+        [SerializeField, Range(0f, 1f)] private float glowAlpha = 0.35f;
+
+        [Tooltip("沿瞄准线流动光点的推进速度（世界单位/秒）")]
+        [SerializeField, Min(0f)] private float beadFlowSpeed = 2.2f;
+
+        [Tooltip("是否在碰撞球旁高亮显示预测吸附的目标六角格")]
+        [SerializeField] private bool showSnapPreview = true;
+
+        /// <summary>轨迹折线点缓存（仅保存关键折点，避免百段重叠接缝）。</summary>
+        private readonly List<Vector3> points = new List<Vector3>(16);
+
+        /// <summary>侧墙反弹点缓存（用于绘制墙面反弹光环）。</summary>
+        private readonly List<Vector3> wallBouncePoints = new List<Vector3>(8);
 
         /// <summary>每个碰撞点的世界坐标。</summary>
         private readonly List<Vector3> hitPoints = new List<Vector3>(8);
 
         /// <summary>每个碰撞点是否为奖励球（用于区分标记颜色）。</summary>
         private readonly List<bool> hitIsBonus = new List<bool>(8);
+
+        private readonly List<GridPosition> neighborBuffer = new List<GridPosition>(6);
+        private readonly RaycastHit[] hitBuffer = new RaycastHit[16];
+
+        private bool hasSnapTarget;
+        private Vector3 snapTargetWorld;
+        private bool snapIsMatch;
+        private bool hasHitGridBall;
+        private bool hasMatchedHitBall;
+        private Vector3 hitGridBallWorld;
 
         private void Awake()
         {
@@ -110,6 +151,15 @@ namespace HexBubble
 
             if (launcher == null)
                 launcher = FindObjectOfType<BallLauncher>();
+
+            if (grid == null)
+                grid = FindObjectOfType<BallGrid>();
+
+            if (attachSystem == null)
+                attachSystem = FindObjectOfType<ColorAttachSystem>();
+
+            if (matchManager == null)
+                matchManager = FindObjectOfType<BallMatchManager>();
 
             Hide();
         }
@@ -138,9 +188,18 @@ namespace HexBubble
 
             float radius = Mathf.Max(0.001f, projectileRadius);
 
+            // 直接同步 BallLauncher 的权威物理参数，杜绝预测器与发射器参数漂移
+            float activeMinX = launcher != null ? launcher.WallMinX : minX;
+            float activeMaxX = launcher != null ? launcher.WallMaxX : maxX;
+            int activeMaxBounce = launcher != null ? launcher.MaxWallBounceCount : maxBounceCount;
+            LayerMask activeBallLayers = launcher != null ? launcher.BallLayers : ballLayers;
+            float activeMaxTravel = launcher != null
+                ? launcher.MaxTravelDistance
+                : sampleDistance * maxSamples;
+
             // 球心不能越过墙壁边界
-            float safeMinX = minX + radius;
-            float safeMaxX = maxX - radius;
+            float safeMinX = activeMinX + radius;
+            float safeMaxX = activeMaxX - radius;
 
             if (safeMinX >= safeMaxX)
             {
@@ -150,15 +209,16 @@ namespace HexBubble
 
             Vector2 position = start;
             int bounceCount = 0;
-
-            // 奖励球反弹不经过 BallFlightSolver，bounceCount 不会增长，
-            // 单独计数防止在两颗奖励球之间反复弹射导致空转。
-            int bonusBounceCount = 0;
-            int bonusBounceLimit = Mathf.Max(1, maxBounceCount);
+            float travelled = 0f;
 
             points.Clear();
+            wallBouncePoints.Clear();
             hitPoints.Clear();
             hitIsBonus.Clear();
+            hasSnapTarget = false;
+            snapIsMatch = false;
+            hasHitGridBall = false;
+            hasMatchedHitBall = false;
 
             // 物理推演仍走平面坐标；但绘制起点改用主球的真实世界位置。
             // WorldToPlane 会丢掉相对 aimPlane 的 z（本场景约 0.96），
@@ -170,24 +230,30 @@ namespace HexBubble
 
             points.Add(startWorld);
 
-            for (int i = 0; i < maxSamples; i++)
+            Vector3 lastSampleWorld = startWorld;
+            bool endedOnExplicitPoint = false;
+            float stepSize = Mathf.Max(0.01f, sampleDistance);
+
+            for (int i = 0; i < maxSamples && travelled < activeMaxTravel; i++)
             {
                 Vector2 previousPosition = position;
-
-                // Step 内部会就地修改 bounceCount（撞侧墙时自增），
-                // 先存一份快照，用于判断这一小段是否发生了侧墙反弹
                 int bounceBefore = bounceCount;
+                float currentStep = Mathf.Min(stepSize, activeMaxTravel - travelled);
 
                 // 与实际发射使用同一个移动和反弹算法
                 BallFlightSolver.Step(
                     ref position,
                     ref direction,
-                    sampleDistance,
+                    currentStep,
                     safeMinX,
                     safeMaxX,
                     bounceEnabled,
-                    maxBounceCount,
-                    ref bounceCount
+                    activeMaxBounce,
+                    ref bounceCount,
+                    out bool bouncedWall,
+                    out Vector2 wallHitPlane,
+                    out _,
+                    out bool hitWallLimit
                 );
 
                 Vector3 previousWorld =
@@ -196,138 +262,221 @@ namespace HexBubble
                 Vector3 nextWorld =
                     planeController.PlaneToWorld(position);
 
-                Vector3 movement = nextWorld - previousWorld;
-                float distance = movement.magnitude;
-
-                if (distance <= 0.00001f)
-                    break;
-
-                Vector3 worldDirection = movement / distance;
-
-                // 这一段内发生了侧墙反弹时，直线段其实是「折线」，
-                // 直接当成一条直线做检测会漏掉撞墙点附近的球。
-                // 这里按折点把线段拆开，逐段检测。
-                bool bouncedThisStep = bounceCount > bounceBefore;
-
-                if (bouncedThisStep)
+                if (bouncedWall || hitWallLimit)
                 {
-                    AppendWallBouncePoint(
-                        previousPosition,
-                        position,
-                        safeMinX,
-                        safeMaxX);
-                }
+                    int bounceAfterWall = bounceCount;
+                    Vector3 wallHitWorld =
+                        planeController.PlaneToWorld(wallHitPlane);
 
-                // 检测这一整段路径，而不是只检测终点
-                BallView nearestBall;
-                float nearestDistance;
-                bool hitBonus;
+                    Vector3 firstSeg = wallHitWorld - previousWorld;
+                    float firstDist = firstSeg.magnitude;
 
-                if (FindNearestGridBall(
-                        previousWorld,
-                        worldDirection,
-                        distance,
-                        radius,
-                        out nearestBall,
-                        out nearestDistance,
-                        out hitBonus))
-                {
-                    Vector3 contactCenter =
-                        previousWorld +
-                        worldDirection * nearestDistance;
-
-                    points.Add(contactCenter);
-                    hitPoints.Add(contactCenter);
-                    hitIsBonus.Add(hitBonus);
-
-                    if (!hitBonus)
+                    if (firstDist > 0.00001f)
                     {
-                        // 普通球：会被吸附，预测到此结束
+                        // 撞墙前段先恢复为未撞墙的反弹次数，与 ProjectileController 严格一致
+                        bounceCount = bounceBefore;
+                        bool hitBeforeWall = TryHandleSegmentBallHit(
+                            previousWorld,
+                            firstSeg / firstDist,
+                            firstDist,
+                            radius,
+                            activeBallLayers,
+                            activeMaxBounce,
+                            ref position,
+                            ref direction,
+                            ref bounceCount,
+                            out bool shouldStop);
+
+                        if (hitBeforeWall)
+                        {
+                            lastSampleWorld = points[points.Count - 1];
+                            travelled += currentStep;
+                            if (shouldStop)
+                            {
+                                endedOnExplicitPoint = true;
+                                break;
+                            }
+                            continue;
+                        }
+                    }
+
+                    bounceCount = bounceAfterWall;
+                    points.Add(wallHitWorld);
+                    wallBouncePoints.Add(wallHitWorld);
+                    lastSampleWorld = wallHitWorld;
+
+                    if (hitWallLimit)
+                    {
+                        endedOnExplicitPoint = true;
                         break;
                     }
 
-                    // 奖励球：当作墙壁做镜面反弹，继续往后预测。
-                    // 反射公式必须和 ProjectileController 里的实现保持一致：
-                    //   normal = 碰撞点 - 奖励球球心（去 z）
-                    //   reflected = Reflect(direction, normal)
-                    Vector3 normal = contactCenter - nearestBall.transform.position;
-                    normal.z = 0f;
+                    Vector3 secondSeg = nextWorld - wallHitWorld;
+                    float secondDist = secondSeg.magnitude;
 
-                    if (normal.sqrMagnitude < 0.000001f)
-                        normal = -worldDirection;
-                    else
-                        normal.Normalize();
-
-                    Vector3 reflected = Vector3.Reflect(worldDirection, normal);
-
-                    Vector2 reflectedPlane = new Vector2(reflected.x, reflected.y);
-
-                    if (reflectedPlane.sqrMagnitude < 0.000001f)
-                        reflectedPlane = direction;
-
-                    direction = reflectedPlane.normalized;
-
-                    // 把起点推到墙外一点，避免下一段立刻重复命中同一颗球
-                    position = planeController.WorldToPlane(
-                        contactCenter + normal * 0.02f);
-
-                    bonusBounceCount++;
-
-                    // 反弹次数上限：侧墙由 BallFlightSolver 维护，
-                    // 奖励球单独计数，两者任一用尽就停止预测。
-                    if (bonusBounceCount >= bonusBounceLimit ||
-                        bounceCount >= maxBounceCount)
+                    if (secondDist > 0.00001f)
                     {
-                        break;
+                        bool hitAfterWall = TryHandleSegmentBallHit(
+                            wallHitWorld,
+                            secondSeg / secondDist,
+                            secondDist,
+                            radius,
+                            activeBallLayers,
+                            activeMaxBounce,
+                            ref position,
+                            ref direction,
+                            ref bounceCount,
+                            out bool shouldStop);
+
+                        if (hitAfterWall)
+                        {
+                            lastSampleWorld = points[points.Count - 1];
+                            travelled += currentStep;
+                            if (shouldStop)
+                            {
+                                endedOnExplicitPoint = true;
+                                break;
+                            }
+                            continue;
+                        }
                     }
 
-                    continue;
+                    lastSampleWorld = nextWorld;
+                }
+                else
+                {
+                    Vector3 movement = nextWorld - previousWorld;
+                    float distance = movement.magnitude;
+
+                    if (distance <= 0.00001f)
+                        break;
+
+                    if (TryHandleSegmentBallHit(
+                            previousWorld,
+                            movement / distance,
+                            distance,
+                            radius,
+                            activeBallLayers,
+                            activeMaxBounce,
+                            ref position,
+                            ref direction,
+                            ref bounceCount,
+                            out bool shouldStop))
+                    {
+                        lastSampleWorld = points[points.Count - 1];
+                        travelled += currentStep;
+                        if (shouldStop)
+                        {
+                            endedOnExplicitPoint = true;
+                            break;
+                        }
+                        continue;
+                    }
+
+                    lastSampleWorld = nextWorld;
                 }
 
-                points.Add(nextWorld);
+                travelled += currentStep;
 
                 // 防止预测线无限延伸
                 if (i == maxSamples - 1)
                     break;
             }
 
+            if (!endedOnExplicitPoint && (lastSampleWorld - points[points.Count - 1]).sqrMagnitude > 0.0001f)
+                points.Add(lastSampleWorld);
+
             DrawDotLine(radius);
         }
 
-        /// <summary>
-        /// 当一小段采样内发生了侧墙反弹时，把折点补进 points，
-        /// 让线看起来是「折线」而不是从墙外直接连过去的斜线。
-        /// 折点 = 线段与球心可达边界（safeMinX / safeMaxX）的交点。
-        /// </summary>
-        private void AppendWallBouncePoint(
-            Vector2 previousPlane,
-            Vector2 nextPlane,
-            float safeMinX,
-            float safeMaxX)
+        private bool TryHandleSegmentBallHit(
+            Vector3 segOrigin,
+            Vector3 segWorldDirection,
+            float segDistance,
+            float radius,
+            LayerMask activeBallLayers,
+            int activeMaxBounce,
+            ref Vector2 position,
+            ref Vector2 direction,
+            ref int bounceCount,
+            out bool shouldStop)
         {
-            float dx = nextPlane.x - previousPlane.x;
+            shouldStop = false;
 
-            if (Mathf.Abs(dx) < 0.00001f)
-                return;
+            if (!FindNearestGridBall(
+                    segOrigin,
+                    segWorldDirection,
+                    segDistance,
+                    radius,
+                    activeBallLayers,
+                    out BallView nearestBall,
+                    out float nearestDistance,
+                    out bool hitBonus))
+            {
+                return false;
+            }
 
-            float tLeft = (safeMinX - previousPlane.x) / dx;
-            float tRight = (safeMaxX - previousPlane.x) / dx;
+            Vector3 contactCenter =
+                segOrigin + segWorldDirection * nearestDistance;
 
-            bool hasLeft = tLeft > 0.001f && tLeft < 0.999f;
-            bool hasRight = tRight > 0.001f && tRight < 0.999f;
+            points.Add(contactCenter);
+            hitPoints.Add(contactCenter);
+            hitIsBonus.Add(hitBonus);
 
-            if (!hasLeft && !hasRight)
-                return;
+            if (!hitBonus)
+            {
+                if (showSnapPreview)
+                    TryResolveSnapTarget(nearestBall, contactCenter, segWorldDirection);
 
-            float t = hasLeft && hasRight
-                ? Mathf.Min(tLeft, tRight)
-                : (hasLeft ? tLeft : tRight);
+                shouldStop = true;
+                return true;
+            }
 
-            Vector2 crossPlane = Vector2.Lerp(previousPlane, nextPlane, t);
+            // 在 aimPlane 局部空间做二维镜面反射，保证倾斜 3D 球桌下预测和飞行一致
+            Transform aimPlane = planeController.AimPlane;
 
-            points.Add(planeController.PlaneToWorld(crossPlane));
+            Vector3 localNormal3 = aimPlane != null
+                ? aimPlane.InverseTransformDirection(contactCenter - nearestBall.transform.position)
+                : (contactCenter - nearestBall.transform.position);
+            localNormal3.z = 0f;
 
-            // 一段 sampleDistance 内不可能连撞两次侧墙，补一个折点即可
+            Vector3 localDir3 = aimPlane != null
+                ? aimPlane.InverseTransformDirection(segWorldDirection)
+                : segWorldDirection;
+            localDir3.z = 0f;
+
+            Vector2 localNormal = new Vector2(localNormal3.x, localNormal3.y);
+            Vector2 localDir = new Vector2(localDir3.x, localDir3.y);
+
+            if (localDir.sqrMagnitude < 0.000001f)
+                localDir = direction;
+            else
+                localDir.Normalize();
+
+            if (localNormal.sqrMagnitude < 0.000001f)
+                localNormal = -localDir;
+            else
+                localNormal.Normalize();
+
+            Vector2 reflectedPlane = Vector2.Reflect(localDir, localNormal);
+
+            if (reflectedPlane.sqrMagnitude < 0.000001f)
+                reflectedPlane = localDir;
+
+            direction = reflectedPlane.normalized;
+
+            Vector2 hitPlane = planeController.WorldToPlane(contactCenter);
+            position = hitPlane + localNormal * 0.02f;
+
+            // 与 ProjectileController 共用同一反弹计数与上限判断
+            bounceCount++;
+
+            if (activeMaxBounce >= 0 && bounceCount >= activeMaxBounce)
+            {
+                shouldStop = true;
+            }
+
+            return true;
         }
 
         /// <summary>
@@ -339,6 +488,7 @@ namespace HexBubble
             Vector3 direction,
             float distance,
             float radius,
+            LayerMask activeBallLayers,
             out BallView nearestBall,
             out float nearestDistance,
             out bool hitBonus)
@@ -347,17 +497,19 @@ namespace HexBubble
             nearestDistance = float.MaxValue;
             hitBonus = false;
 
-            RaycastHit[] hits = Physics.SphereCastAll(
+            int hitCount = Physics.SphereCastNonAlloc(
                 origin,
                 radius,
                 direction,
+                hitBuffer,
                 distance,
-                ballLayers,
+                activeBallLayers,
                 QueryTriggerInteraction.Ignore
             );
 
-            foreach (RaycastHit hit in hits)
+            for (int i = 0; i < hitCount; i++)
             {
+                RaycastHit hit = hitBuffer[i];
                 if (hit.collider == null)
                     continue;
 
@@ -378,13 +530,63 @@ namespace HexBubble
             return nearestBall != null;
         }
 
+        private void TryResolveSnapTarget(
+            BallView hitBall,
+            Vector3 contactCenter,
+            Vector3 segWorldDirection)
+        {
+            if (grid == null || hitBall == null || !hitBall.HasGridPosition)
+                return;
+
+            if (matchManager == null)
+                matchManager = FindObjectOfType<BallMatchManager>();
+
+            if (attachSystem == null)
+                attachSystem = FindObjectOfType<ColorAttachSystem>();
+
+            int currentColor = launcher != null ? launcher.CurrentBallColorType : -1;
+
+            bool willImmediateMatch =
+                matchManager != null &&
+                matchManager.WillTriggerImmediateMatch(hitBall, currentColor);
+
+            hasHitGridBall = true;
+            hitGridBallWorld = hitBall.transform.position;
+            hasMatchedHitBall = willImmediateMatch;
+
+            // 无论异色还是同色，都统一走 ColorAttachSystem 的吸附槽位规划，
+            // 让玩家清楚看到发射球的准确落点六角格位
+            int maxBackwardShifts = attachSystem != null ? attachSystem.MaxBackwardShiftCount : 20;
+
+            if (ColorAttachSystem.TryComputeAttachPlan(
+                grid,
+                hitBall,
+                contactCenter,
+                segWorldDirection,
+                maxBackwardShifts,
+                neighborBuffer,
+                out ColorAttachSystem.AttachPlan plan))
+            {
+                hasSnapTarget = true;
+                snapTargetWorld = plan.PreviewWorldPosition;
+
+                bool willAttachMatch =
+                    matchManager != null &&
+                    matchManager.WillTriggerMatchAtCell(plan.FinalTargetCell, currentColor);
+
+                snapIsMatch = willImmediateMatch || willAttachMatch;
+            }
+            else if (willImmediateMatch)
+            {
+                // 极端情况（无可用邻格时）兜底显示在被命中球位置
+                hasSnapTarget = true;
+                snapTargetWorld = hitBall.transform.position;
+                snapIsMatch = true;
+            }
+        }
+
         /// <summary>
-        /// 用「点 + 直线」画出整条轨迹，颜色直接烘进顶点色：
-        ///   · 细直线连接所有预测采样点
-        ///   · 沿轨迹等距撒小点
-        ///   · 每个碰撞点画一个大点（奖励球用金色）
-        ///   · 最终落点画最大的点
-        /// 不再使用 LineRenderer 与任何线材质资产。
+        /// 用「丝滑双层引导光束 + 流动晶莹珍珠 + 星芒反弹节点 + 半透明虚影落点球」绘制瞄准轨迹。
         /// </summary>
         private void DrawDotLine(float radius)
         {
@@ -399,60 +601,186 @@ namespace HexBubble
                 return;
             }
 
-            Color color = ResolveLineColor();
+            float now = Time.time;
+            Vector3 lineZ = new Vector3(0f, 0f, -0.08f);
+            Vector3 targetZ = new Vector3(0f, 0f, -0.52f);
 
-            Color solid = color;
+            Color richColor = ResolveRichLineColor();
+            Color brightColor = Color.Lerp(richColor, Color.white, 0.45f);
+            Color coreColor = Color.Lerp(richColor, Color.white, 0.72f);
+            coreColor.a = lineAlpha * 0.85f;
+
+            Color glowColor = richColor;
+            glowColor.a = lineAlpha * Mathf.Clamp(glowAlpha * 1.45f, 0.35f, 0.65f);
+
+            Color solid = richColor;
             solid.a = 1f;
 
-            float lineWidth = Mathf.Max(0.004f, radius * lineThicknessScale);
+            // 清晰饱满的引导芯 + 柔和彩晕底带
+            float coreWidth = Mathf.Clamp(
+                Mathf.Max(minCoreLineWidth * 1.45f, radius * lineThicknessScale * visualWidthBoost * 1.25f),
+                0.24f,
+                0.48f);
+            float glowWidth = coreWidth * Mathf.Clamp(glowWidthMultiplier, 2.5f, 3.8f);
 
-            // 1. 细直线：逐段连接采样点，反弹处的折线自然保留
+            // 1. 丝滑羽化引导光束（Alpha 饱满彩底 + Additive 白热内芯）
             for (int i = 0; i < points.Count - 1; i++)
             {
-                markRenderer.AddLine(
-                    points[i],
-                    points[i + 1],
-                    lineWidth,
-                    color);
+                markRenderer.AddGlowLine(
+                    points[i] + lineZ,
+                    points[i + 1] + lineZ,
+                    coreWidth,
+                    glowWidth,
+                    coreColor,
+                    glowColor);
             }
 
-            // 2. 沿线等距小点
-            DrawPathDots(radius, solid);
+            // 2. 沿轨迹流畅滑动的晶莹彩色珍珠 + 间歇星芒微闪
+            DrawPathDots(radius, richColor, brightColor, lineZ, now);
 
-            // 3. 每个碰撞点一个更大的点
-            float hitRadius = radius * hitDotScale;
+            // 3. 侧墙反弹节点（柔光环 + 旋转小四角星）
+            float bounceRingRadius = Mathf.Max(0.24f, radius * hitDotScale * 1.75f);
+            for (int i = 0; i < wallBouncePoints.Count; i++)
+            {
+                DrawBounceNode(wallBouncePoints[i] + lineZ, bounceRingRadius, solid, isBonus: false, now);
+            }
 
+            // 4. 球体碰撞节点（奖励球画金色星芒反弹环；有精确落点槽位时不重复画普通球空中碰撞环）
+            float hitRadius = Mathf.Max(0.28f, radius * hitDotScale * 1.9f);
             for (int i = 0; i < hitPoints.Count; i++)
             {
+                bool isFinalNonBonusWithSnap =
+                    !hitIsBonus[i] &&
+                    i == hitPoints.Count - 1 &&
+                    showSnapPreview &&
+                    hasSnapTarget;
+
+                if (isFinalNonBonusWithSnap)
+                    continue;
+
                 Color c = hitIsBonus[i] ? bonusHitColor : solid;
-                AddKeyDot(hitPoints[i], hitRadius, c);
+                DrawBounceNode(hitPoints[i] + targetZ * 0.5f, hitRadius, c, hitIsBonus[i], now);
             }
 
-            // 4. 最终落点：最大的点
-            AddKeyDot(
-                points[points.Count - 1],
-                radius * landDotScale,
-                solid);
+            // 5. 最终落点槽位：半透明晶莹虚影球 + 旋转锁定光弧（同色可消额外亮起金色星芒）
+            Vector3 endPoint = points[points.Count - 1];
+            if (showSnapPreview && hasSnapTarget)
+            {
+                Vector3 targetVisual = snapTargetWorld + targetZ;
+                Vector3 endVisual = endPoint + lineZ;
+
+                // 碰撞点到落点槽位的柔光衔接线
+                if ((snapTargetWorld - endPoint).sqrMagnitude > 0.01f)
+                {
+                    Color linkGlow = snapIsMatch ? bonusHitColor : richColor;
+                    linkGlow.a = 0.45f;
+                    Color linkCore = Color.Lerp(linkGlow, Color.white, 0.7f);
+                    linkCore.a = 0.80f;
+
+                    markRenderer.AddGlowLine(
+                        endVisual,
+                        targetVisual,
+                        coreWidth * 0.72f,
+                        glowWidth * 0.72f,
+                        linkCore,
+                        linkGlow);
+                }
+
+                // 无论同色还是异色，都在球阵中被命中的那颗球上画一圈半透明高亮环，
+                // 同色可直消偏暖金亮环，异色/未成消用柔和半透明白/球色环区分
+                if (hasHitGridBall && (hitGridBallWorld - snapTargetWorld).sqrMagnitude > 0.01f)
+                {
+                    float hitPulse = 0.96f + 0.07f * Mathf.Sin(now * (hasMatchedHitBall ? 9f : 6.5f));
+                    float hitRingRadius = radius * 1.30f * hitPulse;
+
+                    if (hasMatchedHitBall)
+                    {
+                        Color matchBase = Color.Lerp(bonusHitColor, Color.white, 0.25f);
+                        matchBase.a = 0.52f;
+                        markRenderer.AddRing(
+                            hitGridBallWorld + targetZ,
+                            hitRingRadius,
+                            0.34f,
+                            matchBase,
+                            additive: false);
+
+                        Color matchRing = Color.Lerp(bonusHitColor, Color.white, 0.45f);
+                        matchRing.a = 0.82f;
+                        markRenderer.AddRing(
+                            hitGridBallWorld + targetZ,
+                            hitRingRadius,
+                            0.24f,
+                            matchRing,
+                            additive: true);
+                    }
+                    else
+                    {
+                        Color softRing = Color.Lerp(richColor, Color.white, 0.50f);
+                        softRing.a = 0.54f;
+                        markRenderer.AddRing(
+                            hitGridBallWorld + targetZ,
+                            hitRingRadius,
+                            0.32f,
+                            softRing,
+                            additive: false);
+
+                        Color rimGlow = Color.Lerp(richColor, Color.white, 0.78f);
+                        rimGlow.a = 0.65f;
+                        markRenderer.AddRing(
+                            hitGridBallWorld + targetZ,
+                            hitRingRadius,
+                            0.20f,
+                            rimGlow,
+                            additive: true);
+                    }
+                }
+
+                DrawSnapGhostPreview(targetVisual, radius, richColor, snapIsMatch, now);
+            }
+            else
+            {
+                DrawSnapGhostPreview(endPoint + lineZ, radius, richColor, isMatch: false, now);
+            }
 
             markRenderer.Flush();
         }
 
-        /// <summary>沿轨迹按固定世界间距撒小圆点，与分段疏密无关。</summary>
-        private void DrawPathDots(float radius, Color color)
+        /// <summary>沿轨迹等距绘制流畅滑动的晶莹彩色珍珠与星芒微闪。</summary>
+        private void DrawPathDots(
+            float radius,
+            Color richColor,
+            Color brightColor,
+            Vector3 zOffset,
+            float now)
         {
-            float spacing = Mathf.Max(0.05f, pathDotSpacing);
-            float dotRadius = Mathf.Max(0.004f, radius * pathDotScale);
+            float spacing = Mathf.Max(0.52f, pathDotSpacing * 1.55f);
+            float baseBeadDiameter = Mathf.Clamp(
+                Mathf.Max(minCoreLineWidth * 2.35f, radius * pathDotScale * 9.5f),
+                0.36f,
+                radius * 1.15f);
 
-            float targetDistance = spacing;
+            float flowOffset = beadFlowSpeed > 0f
+                ? (now * beadFlowSpeed) % spacing
+                : spacing * 0.5f;
+
+            float targetDistance = Mathf.Max(0.18f, flowOffset);
             float travelledLocal = 0f;
             int drawn = 0;
+
+            Color pearlColor = Color.Lerp(richColor, Color.white, 0.14f);
+            pearlColor.a = 0.92f;
+
+            Color glowHalo = brightColor;
+            glowHalo.a = 0.50f;
+
+            Color glintColor = Color.Lerp(brightColor, Color.white, 0.78f);
 
             for (int i = 0;
                  i < points.Count - 1 && drawn < maxPathDots;
                  i++)
             {
-                Vector3 a = points[i];
-                Vector3 b = points[i + 1];
+                Vector3 a = points[i] + zOffset;
+                Vector3 b = points[i + 1] + zOffset;
 
                 Vector3 seg = b - a;
                 float length = seg.magnitude;
@@ -466,13 +794,30 @@ namespace HexBubble
                        drawn < maxPathDots)
                 {
                     float along = targetDistance - travelledLocal;
+                    Vector3 pos = a + dir * along;
 
-                    // 小点用 8 段足够，避免几何量膨胀
-                    markRenderer.AddDot(
-                        a + dir * along,
-                        dotRadius,
-                        color,
-                        8);
+                    // 轻微律动缩放波，让珍珠串呈现向目标涌动的灵动感
+                    float wave = 0.86f + 0.18f * Mathf.Sin(targetDistance * 1.5f - now * 7.5f);
+                    float dia = baseBeadDiameter * wave;
+
+                    // 外圈柔和辉光 + 晶莹球色珍珠
+                    markRenderer.AddSprite(pos, dia * 1.65f, 0f, glowHalo, AimMarkRenderer.MarkTile.SoftGlow, additive: true);
+                    markRenderer.AddSprite(pos, dia, 0f, pearlColor, AimMarkRenderer.MarkTile.GhostBubble, additive: false);
+
+                    // 每隔 3 颗珍珠叠加一颗细小闪烁星芒，增加精致魔法质感
+                    if ((drawn % 3) == 1)
+                    {
+                        float twinkle = 0.65f + 0.35f * Mathf.Sin(now * 11f + drawn * 1.7f);
+                        Color sc = glintColor;
+                        sc.a = 0.78f * twinkle;
+                        markRenderer.AddSprite(
+                            pos,
+                            dia * 1.45f * twinkle,
+                            now * 2.2f + drawn,
+                            sc,
+                            AimMarkRenderer.MarkTile.StarSparkle,
+                            additive: true);
+                    }
 
                     drawn++;
                     targetDistance += spacing;
@@ -482,49 +827,174 @@ namespace HexBubble
             }
         }
 
-        /// <summary>画一个关键点：半透明光晕点 + 实心大点。</summary>
-        private void AddKeyDot(Vector3 center, float radius, Color color)
+        /// <summary>绘制侧墙或奖励球反弹处的柔和光环与星芒闪点。</summary>
+        private void DrawBounceNode(
+            Vector3 center,
+            float ringRadius,
+            Color color,
+            bool isBonus,
+            float now)
         {
-            if (keyDotGlowScale > 1f)
-            {
-                Color glow = color;
-                glow.a = 0.3f;
+            float pulse = 0.92f + 0.10f * Mathf.Sin(now * (isBonus ? 10f : 7f));
 
-                markRenderer.AddDot(
-                    center,
-                    radius * keyDotGlowScale,
-                    glow,
-                    24);
+            Color halo = color;
+            halo.a = isBonus ? 0.58f : 0.42f;
+            markRenderer.AddSprite(center, ringRadius * 2.6f * pulse, 0f, halo, AimMarkRenderer.MarkTile.SoftGlow, additive: true);
+
+            Color outerRing = color;
+            outerRing.a = 0.78f;
+            markRenderer.AddRing(center, ringRadius * pulse, 0.13f, outerRing, additive: false);
+
+            Color innerRing = Color.Lerp(color, Color.white, 0.65f);
+            innerRing.a = 0.92f;
+            markRenderer.AddRing(center, ringRadius * pulse, 0.08f, innerRing, additive: true);
+
+            if (isBonus)
+            {
+                Color secondRing = Color.Lerp(bonusHitColor, Color.white, 0.45f);
+                secondRing.a = 0.65f;
+                markRenderer.AddRing(center, ringRadius * 1.42f * pulse, 0.08f, secondRing, additive: true);
             }
 
-            markRenderer.AddDot(center, radius, color, 24);
+            Color starCol = Color.Lerp(color, Color.white, 0.75f);
+            starCol.a = 0.95f;
+            markRenderer.AddSprite(
+                center,
+                ringRadius * (isBonus ? 2.5f : 1.75f) * pulse,
+                now * (isBonus ? 3.5f : 2.0f),
+                starCol,
+                AimMarkRenderer.MarkTile.StarSparkle,
+                additive: true);
         }
 
         /// <summary>
-        /// 取瞄准线颜色：跟随当前发射球的颜色，并做轻微提亮。
-        /// 取的是 BallPool 里该颜色的代表色，不再依赖任何材质资产。
+        /// 绘制预测落点槽位的「晶莹半透明虚影球 + 旋转锁定光弧 + 可消星芒」。
         /// </summary>
-        private Color ResolveLineColor()
+        private void DrawSnapGhostPreview(
+            Vector3 center,
+            float radius,
+            Color richColor,
+            bool isMatch,
+            float now)
+        {
+            float breath = 0.95f + 0.06f * Mathf.Sin(now * 6.5f);
+            float bubbleDiameter = Mathf.Max(0.72f, radius * 2.18f) * breath;
+            float ringRadius = bubbleDiameter * 0.56f;
+
+            // 1. 底层柔光扩散晕（同色可消时偏暖金白，更醒目）
+            Color auraCol = isMatch ? Color.Lerp(richColor, bonusHitColor, 0.45f) : richColor;
+            auraCol.a = isMatch ? 0.55f : 0.36f;
+            markRenderer.AddSprite(center, bubbleDiameter * 1.65f, 0f, auraCol, AimMarkRenderer.MarkTile.SoftGlow, additive: true);
+
+            // 2. 槽位中心晶莹半透明虚影球（Alpha 饱满轮廓 + 高光泡泡质感）
+            Color ghostBody = Color.Lerp(richColor, Color.white, isMatch ? 0.25f : 0.12f);
+            ghostBody.a = isMatch ? 0.76f : 0.64f;
+            markRenderer.AddSprite(center, bubbleDiameter, 0f, ghostBody, AimMarkRenderer.MarkTile.GhostBubble, additive: false);
+
+            // 内部淡淡的加法高光芯，让虚影球透亮不发灰
+            Color innerGlow = Color.Lerp(richColor, Color.white, 0.65f);
+            innerGlow.a = isMatch ? 0.48f : 0.30f;
+            markRenderer.AddSprite(center, bubbleDiameter * 0.85f, 0f, innerGlow, AimMarkRenderer.MarkTile.SoftGlow, additive: true);
+
+            // 3. 双层羽化锁定圆环
+            Color outerRing = isMatch ? Color.Lerp(richColor, bonusHitColor, 0.5f) : richColor;
+            outerRing.a = 0.85f;
+            markRenderer.AddRing(center, ringRadius, 0.26f, outerRing, additive: false);
+
+            Color innerRim = Color.Lerp(outerRing, Color.white, 0.72f);
+            innerRim.a = 0.94f;
+            markRenderer.AddRing(center, ringRadius, 0.16f, innerRim, additive: true);
+
+            // 4. 4 段旋转流光锁定弧（顺时针旋转，精致有科技/魔法聚焦感）
+            float arcRadius = ringRadius * 1.18f;
+            float baseAngle = -now * (isMatch ? 2.6f : 1.5f);
+            float sweep = Mathf.PI * 0.26f;
+            Color arcColor = isMatch
+                ? Color.Lerp(bonusHitColor, Color.white, 0.55f)
+                : Color.Lerp(richColor, Color.white, 0.68f);
+            arcColor.a = 0.95f;
+
+            for (int k = 0; k < 4; k++)
+            {
+                markRenderer.AddArc(
+                    center,
+                    arcRadius,
+                    0.18f,
+                    baseAngle + k * (Mathf.PI * 0.5f),
+                    sweep,
+                    arcColor,
+                    additive: true,
+                    segments: 7);
+            }
+
+            // 5. 同色/连消可触发时，外圈环绕 3 颗闪烁四角星芒 + 中心轻闪星，给予强烈正反馈
+            if (isMatch)
+            {
+                float starOrbitR = ringRadius * 1.38f;
+                for (int s = 0; s < 3; s++)
+                {
+                    float a = now * 2.4f + s * (Mathf.PI * 2f / 3f);
+                    Vector3 sp = center + new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0f) * starOrbitR;
+                    float twinkle = 0.72f + 0.32f * Mathf.Sin(now * 12f + s * 2.1f);
+                    Color sc = s == 0
+                        ? Color.Lerp(bonusHitColor, Color.white, 0.4f)
+                        : Color.Lerp(richColor, Color.white, 0.75f);
+                    sc.a = 0.95f * twinkle;
+
+                    markRenderer.AddSprite(
+                        sp,
+                        bubbleDiameter * 0.46f * twinkle,
+                        now * 4f + s,
+                        sc,
+                        AimMarkRenderer.MarkTile.StarSparkle,
+                        additive: true);
+                }
+
+                Color centerStar = Color.Lerp(richColor, Color.white, 0.85f);
+                centerStar.a = 0.82f;
+                markRenderer.AddSprite(
+                    center,
+                    bubbleDiameter * 0.62f * breath,
+                    now * 1.8f,
+                    centerStar,
+                    AimMarkRenderer.MarkTile.StarSparkle,
+                    additive: true);
+            }
+            else
+            {
+                // 非消除状态在中心点一颗简洁的亮白定位星点
+                Color centerDot = Color.Lerp(richColor, Color.white, 0.8f);
+                centerDot.a = 0.75f;
+                markRenderer.AddSprite(
+                    center,
+                    bubbleDiameter * 0.32f,
+                    Mathf.PI * 0.25f,
+                    centerDot,
+                    AimMarkRenderer.MarkTile.StarSparkle,
+                    additive: true);
+            }
+        }
+
+        /// <summary>
+        /// 取饱和且提亮后的发射球主色，确保在明亮木板背景上色彩鲜亮不发白。
+        /// </summary>
+        private Color ResolveRichLineColor()
         {
             Color color = fallbackColor;
 
             if (launcher != null)
             {
                 int colorType = launcher.CurrentBallColorType;
-
-                Color ballColor;
-
-                if (launcher.TryGetColorOfType(colorType, out ballColor))
+                if (launcher.TryGetColorOfType(colorType, out Color ballColor))
                     color = ballColor;
             }
 
-            // 轻微提亮，让线在深色球桌上更醒目
-            float boost = Mathf.Max(0f, colorBrightness - 1f);
-            color = Color.Lerp(color, Color.white, Mathf.Clamp01(boost * 0.5f));
-
-            color.a = lineAlpha;
-
-            return color;
+            Color.RGBToHSV(color, out float h, out float s, out float v);
+            s = Mathf.Clamp01(s * 1.12f);
+            v = Mathf.Clamp01(Mathf.Max(v, 0.62f) + Mathf.Max(0f, colorBrightness - 1f) * 0.25f);
+            Color rich = Color.HSVToRGB(h, s, v);
+            rich.a = lineAlpha;
+            return rich;
         }
 
         public void Hide()

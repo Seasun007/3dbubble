@@ -37,6 +37,14 @@ namespace HexBubble
         [SerializeField]
         private int minMatchCount = 3;
 
+        [Header("道具规则")]
+        [Tooltip("染色球命中异色球时的染色范围：默认只把被撞到的异色连通块染成发射球颜色并掉落")]
+        [SerializeField]
+        private DyeTargetScope dyeTargetScope = DyeTargetScope.HitConnectedRegion;
+
+        [SerializeField]
+        private BallPool pool;
+
         private void Awake()
         {
             if (grid == null)
@@ -54,6 +62,9 @@ namespace HexBubble
             if (bonusManager == null)
                 bonusManager = FindObjectOfType<BonusBallManager>();
 
+            if (pool == null)
+                pool = FindObjectOfType<BallPool>();
+
             regionFinder = new ConnectedRegionFinder(grid);
         }
 
@@ -61,12 +72,16 @@ namespace HexBubble
             BallView projectile,
             BallView hitBall,
             Vector3 originalCollisionPosition,
-            Vector3 originalProjectileDirection)
+            Vector3 originalProjectileDirection,
+            PropType activeProp = PropType.None)
         {
             if (projectile == null ||
                 hitBall == null ||
                 grid == null)
             {
+                if (activeProp == PropType.Dye)
+                    PropSystem.RefundOne(PropType.Dye, "染色球未命中，已返还");
+
                 if (launcher != null)
                     launcher.OnRoundResolved();
 
@@ -75,7 +90,7 @@ namespace HexBubble
 
             Debug.Log(
                 $"<color=cyan>[碰撞] 发射球={projectile.ColorType} " +
-                $"被撞球={hitBall.ColorType}</color>"
+                $"被撞球={hitBall.ColorType} 道具={activeProp}</color>"
             );
 
             // 奖励球当墙壁用：只反弹，不吸附、不匹配。
@@ -91,6 +106,21 @@ namespace HexBubble
                     launcher.OnRoundResolved();
 
                 return;
+            }
+
+            // 染色球道具：命中同色无效并返还次数；命中异色则把球阵目标球染成发射球颜色
+            if (activeProp == PropType.Dye)
+            {
+                if (projectile.ColorType == hitBall.ColorType)
+                {
+                    PropSystem.RefundOne(PropType.Dye, "命中同色球，染色球无效并已返还");
+                    // 继续走正常同色判定
+                }
+                else
+                {
+                    ResolveDyeBallHit(projectile, hitBall, originalCollisionPosition);
+                    return;
+                }
             }
 
             if (projectile.ColorType != hitBall.ColorType)
@@ -156,6 +186,106 @@ namespace HexBubble
                 launcher.OnRoundResolved();
         }
 
+        private void ResolveDyeBallHit(
+            BallView projectile,
+            BallView hitBall,
+            Vector3 impactWorldPos)
+        {
+            if (pool == null)
+                pool = FindObjectOfType<BallPool>();
+
+            int newColor = projectile.ColorType;
+            int hitColor = hitBall.ColorType;
+            List<BallView> targets = new List<BallView>(64);
+
+            if (dyeTargetScope == DyeTargetScope.HitConnectedRegion)
+            {
+                List<BallView> region = regionFinder.Find(hitBall);
+                if (region != null)
+                    targets.AddRange(region);
+            }
+            else
+            {
+                for (int r = 0; r < grid.RowCount; r++)
+                {
+                    for (int c = 0; c < grid.ColumnCount; c++)
+                    {
+                        BallView b = grid.GetBall(new GridPosition(r, c));
+                        if (b == null || b.IsReleased || IsBonusBall(b) || b.ColorType < 0)
+                            continue;
+
+                        if (dyeTargetScope == DyeTargetScope.EntireGrid || b.ColorType == hitColor)
+                            targets.Add(b);
+                    }
+                }
+            }
+
+            Color dyeFxColor = Color.white;
+            if (pool != null)
+                pool.TryGetColorOfType(newColor, out dyeFxColor);
+
+            BallFlightEffects fx = BallFlightEffects.Get();
+            fx.PlayImpact(impactWorldPos, Vector2.up, dyeFxColor, BallImpactKind.Land);
+
+            int fxStep = Mathf.Max(1, targets.Count / 16);
+            int dyedCount = 0;
+
+            List<BallView> dyedList = new List<BallView>(targets.Count + 8);
+            HashSet<BallView> dyedSet = new HashSet<BallView>();
+
+            for (int i = 0; i < targets.Count; i++)
+            {
+                BallView b = targets[i];
+                if (b == null || b.IsReleased)
+                    continue;
+
+                if (pool != null && pool.TryApplyColor(b, newColor))
+                {
+                    dyedCount++;
+                    if (dyedSet.Add(b))
+                        dyedList.Add(b);
+
+                    if (i % fxStep == 0 || b == hitBall)
+                    {
+                        fx.PlayImpact(b.transform.position, Vector2.up, dyeFxColor, BallImpactKind.Land);
+                    }
+                }
+            }
+
+            // 把染完色后与命中球连通的原有同色球也一并纳入消除掉落
+            List<BallView> newlyConnected = regionFinder.Find(hitBall);
+            if (newlyConnected != null)
+            {
+                for (int i = 0; i < newlyConnected.Count; i++)
+                {
+                    BallView nb = newlyConnected[i];
+                    if (nb != null && !nb.IsReleased && dyedSet.Add(nb))
+                        dyedList.Add(nb);
+                }
+            }
+
+            if (!projectile.HasGridPosition && dyedSet.Add(projectile))
+                dyedList.Add(projectile);
+
+            if (dyedList.Count > 0)
+            {
+                // 染完色后直接触发同色消除与悬空掉落，连同发射球一起滚落进篮子并计分
+                DoDetachAndFloating(dyedList, hitBall.transform.position);
+            }
+            else if (pool != null && !projectile.IsReleased)
+            {
+                pool.Release(projectile);
+            }
+
+            if (launcher != null)
+            {
+                launcher.InvalidateColorCache();
+                launcher.OnRoundResolved();
+            }
+
+            Debug.Log($"<color=magenta>[染色球] 成功染色 {dyedCount} 颗，共触发 {dyedList.Count} 颗掉落消除（目标色={newColor}）</color>");
+        }
+
         private void ResolveDifferentColorHit(
             BallView projectile,
             BallView hitBall,
@@ -191,6 +321,41 @@ namespace HexBubble
                 return true;
 
             return bonusManager != null && bonusManager.IsBonusBall(ball);
+        }
+
+        /// <summary>
+        /// 预判：以当前颜色命中 hitBall 时，是否会不经吸附直接触发同色消除。
+        /// 供瞄准预测与实际消除逻辑保持一致。
+        /// </summary>
+        public bool WillTriggerImmediateMatch(BallView hitBall, int projectileColorType)
+        {
+            if (hitBall == null ||
+                projectileColorType < 0 ||
+                grid == null ||
+                IsBonusBall(hitBall) ||
+                hitBall.ColorType != projectileColorType)
+            {
+                return false;
+            }
+
+            if (regionFinder == null)
+                regionFinder = new ConnectedRegionFinder(grid);
+
+            return regionFinder.CountFromBall(hitBall) + 1 >= minMatchCount;
+        }
+
+        /// <summary>
+        /// 预判：以当前颜色落在指定网格格位时，是否会触发同色消除。
+        /// </summary>
+        public bool WillTriggerMatchAtCell(GridPosition virtualPosition, int projectileColorType)
+        {
+            if (grid == null || projectileColorType < 0 || virtualPosition.Row < 0)
+                return false;
+
+            if (regionFinder == null)
+                regionFinder = new ConnectedRegionFinder(grid);
+
+            return regionFinder.CountFromVirtualPosition(virtualPosition, projectileColorType) + 1 >= minMatchCount;
         }
 
         public void ResolveMatch(BallView centerBall)
@@ -238,15 +403,10 @@ namespace HexBubble
         {
             if (projectile == null ||
                 grid == null ||
-                !projectile.HasGridPosition == false)
+                projectile.HasGridPosition)
             {
-                // 发射球正常情况下不应该已经在网格中
-                if (projectile == null || grid == null)
-                    return false;
-            }
-
-            if (projectile.HasGridPosition)
                 return false;
+            }
 
             List<BallView> matched =
                 regionFinder.FindFromVirtualPosition(
@@ -359,19 +519,179 @@ namespace HexBubble
 
             if (floating.Count > 0)
             {
+                int floatingNormalCount = 0;
+                for (int i = 0; i < floating.Count; i++)
+                {
+                    BallView fb = floating[i];
+                    if (fb == null)
+                        continue;
+
+                    if (IsBonusBall(fb))
+                    {
+                        if (bonusManager != null)
+                            bonusManager.ReportBonusCleared(fb);
+                    }
+                    else
+                    {
+                        floatingNormalCount++;
+                    }
+                }
+
+                if (gameFlow != null && floatingNormalCount > 0)
+                    gameFlow.ReportFloatingClear(floatingNormalCount);
+
                 Debug.Log(
                     $"<color=orange>[悬空] " +
-                    $"{floating.Count} 个失去支撑的球，直接掉落</color>"
+                    $"{floating.Count} 个失去支撑的球，直接掉落（普通球计分={floatingNormalCount}）</color>"
                 );
 
                 detachManager.DetachFloatingBalls(
                     grid,
-                    floating
+                    floating,
+                    popCenter
                 );
             }
 
+            TriggerMatchFeel(matchedBalls, floating, popCenter);
+
             if (grid != null)
                 grid.RequestShiftForward();
+        }
+
+        private void TriggerMatchFeel(
+            List<BallView> matchedBalls,
+            List<BallView> floatingBalls,
+            Vector3 popCenter)
+        {
+            float spacing = grid != null ? grid.Spacing : 1f;
+            int matchCount = matchedBalls != null ? matchedBalls.Count : 0;
+            int floatCount = floatingBalls != null ? floatingBalls.Count : 0;
+
+            Color shockColor = Color.white;
+            if (matchedBalls != null && launcher != null)
+            {
+                for (int i = 0; i < matchedBalls.Count; i++)
+                {
+                    BallView b = matchedBalls[i];
+                    if (b != null && b.ColorType >= 0 && launcher.TryGetColorOfType(b.ColorType, out shockColor))
+                        break;
+                }
+            }
+
+            float comboRatio = Mathf.Clamp01((matchCount + floatCount - 3) / 9f);
+            BallFlightEffects fx = BallFlightEffects.Get();
+            fx.PlayShockwave(
+                popCenter,
+                shockColor,
+                spacing * 0.48f,
+                Mathf.Lerp(1.50f, 3.10f, comboRatio)
+            );
+
+            // 同色球簇内部拉出放射状能量连锁光弧，按距中心距离波浪蔓延引爆整片同色球
+            if (matchedBalls != null && matchCount >= 2)
+            {
+                Vector3[] positions = new Vector3[matchCount];
+                float[] dists = new float[matchCount];
+                int validPosCount = 0;
+
+                for (int i = 0; i < matchCount; i++)
+                {
+                    if (matchedBalls[i] == null)
+                        continue;
+
+                    Vector3 pos = matchedBalls[i].transform.position;
+                    positions[validPosCount] = pos;
+                    dists[validPosCount] = Vector3.Distance(pos, popCenter);
+                    validPosCount++;
+                }
+
+                float maxLinkDistSqr = (spacing * 2.15f) * (spacing * 2.15f);
+                int arcsEmitted = 0;
+                const int maxArcsPerMatch = 36;
+
+                for (int i = 0; i < validPosCount && arcsEmitted < maxArcsPerMatch; i++)
+                {
+                    Vector3 targetPos = positions[i];
+                    float myDist = dists[i];
+                    if (myDist < spacing * 0.35f)
+                        continue;
+
+                    // 优先连向更靠近命中中心的最近同色邻球，形成自然的树状扩散电弧
+                    Vector3 parentPos = popCenter;
+                    float bestParentDistSqr = (targetPos - popCenter).sqrMagnitude;
+
+                    for (int j = 0; j < validPosCount; j++)
+                    {
+                        if (j == i || dists[j] >= myDist - 0.05f)
+                            continue;
+
+                        float d2 = (targetPos - positions[j]).sqrMagnitude;
+                        if (d2 < bestParentDistSqr && d2 <= maxLinkDistSqr)
+                        {
+                            bestParentDistSqr = d2;
+                            parentPos = positions[j];
+                        }
+                    }
+
+                    float waveDelay = Mathf.Clamp(myDist * 0.015f, 0f, 0.12f);
+                    float arcWidth = Mathf.Lerp(0.22f, 0.34f, comboRatio);
+                    fx.PlayMatchChainArc(parentPos, targetPos, shockColor, arcWidth, waveDelay, 0.34f);
+                    arcsEmitted++;
+                }
+
+                // 大团同色消除（>= 6 颗）在团块质心补一层协同冲击波，避免大簇只有碰撞点亮
+                if (validPosCount >= 6)
+                {
+                    Vector3 clusterCenter = Vector3.zero;
+                    for (int i = 0; i < validPosCount; i++)
+                        clusterCenter += positions[i];
+                    clusterCenter /= validPosCount;
+
+                    if ((clusterCenter - popCenter).sqrMagnitude > spacing * spacing * 0.6f)
+                    {
+                        fx.PlayShockwave(
+                            clusterCenter,
+                            shockColor,
+                            spacing * 0.44f,
+                            Mathf.Lerp(1.35f, 2.25f, comboRatio)
+                        );
+                    }
+                }
+            }
+
+            // 大片悬空球脱离时，在悬空团质心补一层金色庆典星尘反馈
+            if (floatCount >= 3 && floatingBalls != null)
+            {
+                Vector3 floatCenter = Vector3.zero;
+                int validCount = 0;
+                for (int i = 0; i < floatingBalls.Count; i++)
+                {
+                    if (floatingBalls[i] != null)
+                    {
+                        floatCenter += floatingBalls[i].transform.position;
+                        validCount++;
+                    }
+                }
+
+                if (validCount > 0)
+                {
+                    floatCenter /= validCount;
+                    fx.PlayShockwave(
+                        floatCenter,
+                        new Color(1f, 0.88f, 0.38f, 1f),
+                        spacing * 0.44f,
+                        Mathf.Lerp(1.30f, 2.35f, Mathf.Clamp01((floatCount - 3) / 10f))
+                    );
+                }
+            }
+
+            BallImpactFeedback.Get().PlayMatchFeedback(
+                grid,
+                popCenter,
+                matchCount,
+                floatCount,
+                spacing
+            );
         }
 
         private List<BallView> FindFloatingBalls()
@@ -404,7 +724,7 @@ namespace HexBubble
             {
                 GridPosition current = queue.Dequeue();
 
-                HexGridNeighbor.GetNeighbors(
+                grid.GetNeighbors(
                     current,
                     neighbors
                 );

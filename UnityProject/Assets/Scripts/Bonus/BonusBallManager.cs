@@ -50,15 +50,27 @@ namespace HexBubble
         [Tooltip("掉落初始向下速度")]
         [SerializeField, Min(0f)] private float downwardSpeed = 1.2f;
 
+        [Tooltip("奖励球按多米诺波浪依次掉落的间隔步长")]
+        [SerializeField, Min(0f)] private float dropCascadeStepDelay = 0.028f;
+
+        [Tooltip("奖励球掉落波浪的总时长上限")]
+        [SerializeField, Min(0f)] private float dropCascadeMaxDuration = 0.55f;
+
+        [Tooltip("奖励球脱离时的轻微横向散开速度，避免排成一块平板齐掉")]
+        [SerializeField, Min(0f)] private float dropLateralScatter = 0.85f;
+
         [Tooltip("掉出视野后被判定为结束，等待该时长再抛出完成事件")]
         [SerializeField, Min(0f)] private float settleDelay = 0.6f;
 
         [Tooltip("掉出该 Y 值（世界坐标）后判定为已消失")]
-        [SerializeField] private float despawnY = -12f;
+        [SerializeField] private float despawnY = -20f;
+
+        [Header("掉落层设置")]
+        [SerializeField] private string fallingLayerName = "FallingBall";
 
         [Header("分值")]
         [Tooltip("每个奖励球的分值")]
-        [SerializeField] private int scorePerBonusBall = 150;
+        [SerializeField] private int scorePerBonusBall = 30;
 
         // 本次生成的全部奖励球
         private readonly List<BallView> bonusBalls =
@@ -68,6 +80,7 @@ namespace HexBubble
         private readonly HashSet<BallView> resolvedBalls =
             new HashSet<BallView>();
 
+        private int fallingLayer = -1;
         private int pendingCount;
         private bool isPlaying;
         private Coroutine settleRoutine;
@@ -88,6 +101,22 @@ namespace HexBubble
         {
             Instance = this;
 
+            fallingLayer = LayerMask.NameToLayer(fallingLayerName);
+
+            if (fallingLayer == -1)
+            {
+                Debug.LogError(
+                    $"[BonusBallManager] 找不到 Layer：{fallingLayerName}，请先在 Unity 中创建该 Layer。");
+            }
+            else
+            {
+                Physics.IgnoreLayerCollision(fallingLayer, fallingLayer, true);
+
+                int gridLayer = LayerMask.NameToLayer("GridBall");
+                if (gridLayer != -1)
+                    Physics.IgnoreLayerCollision(gridLayer, fallingLayer, false);
+            }
+
             if (grid == null)
                 grid = FindObjectOfType<BallGrid>();
 
@@ -107,7 +136,7 @@ namespace HexBubble
         /// 关卡加载完成后调用，在球阵最上面（行 0 一侧）插入奖励行。
         /// 由 LevelManager 在摆完普通球之后调用。
         /// </summary>
-        public void AppendBonusRows()
+        public void AppendBonusRows(float ballScale = 1f)
         {
             if (grid == null)
                 grid = FindObjectOfType<BallGrid>();
@@ -121,6 +150,12 @@ namespace HexBubble
                     "[BonusBallManager] 缺少 BallGrid 或 BallPool，跳过奖励行生成。");
 
                 return;
+            }
+
+            if (!isPlaying)
+            {
+                bonusBalls.Clear();
+                resolvedBalls.Clear();
             }
 
             if (settings == null || settings.rowCount <= 0)
@@ -171,6 +206,7 @@ namespace HexBubble
                     if (ball == null)
                         continue;
 
+                    ball.transform.localScale = Vector3.one * Mathf.Max(0.01f, ballScale);
                     ApplyBonusLook(ball);
 
                     if (grid.TryPlaceBall(ball, pos))
@@ -248,57 +284,189 @@ namespace HexBubble
                 return;
             }
 
-            isPlaying = true;
-            pendingCount = alive.Count;
+            // 先按行从前到后、同排按列从中心向外排序，形成优雅的金色多米诺波浪
+            alive.Sort((a, b) =>
+            {
+                GridPosition pa = a.HasGridPosition ? a.GridPosition : default;
+                GridPosition pb = b.HasGridPosition ? b.GridPosition : default;
+                int rowCmp = pb.Row.CompareTo(pa.Row);
+                if (rowCmp != 0)
+                    return rowCmp;
 
+                int colCount = grid != null ? grid.ColumnCount : 10;
+                float centerCol = (colCount - 1) * 0.5f;
+                return Mathf.Abs(pa.Col - centerCol).CompareTo(Mathf.Abs(pb.Col - centerCol));
+            });
+
+            isPlaying = true;
+            pendingCount = 0;
+
+            var stagedBalls = new List<BallView>(alive.Count);
             for (int i = 0; i < alive.Count; i++)
-                StartCoroutine(DropOne(alive[i]));
+            {
+                if (PrepareBonusBallForFall(alive[i]))
+                {
+                    stagedBalls.Add(alive[i]);
+                    pendingCount++;
+                }
+            }
+
+            if (pendingCount == 0)
+            {
+                isPlaying = false;
+                BonusRoundFinished?.Invoke();
+                return;
+            }
 
             if (settleRoutine != null)
                 StopCoroutine(settleRoutine);
 
+            StartCoroutine(CascadeBonusBallsRoutine(stagedBalls));
             settleRoutine = StartCoroutine(SettleRoutine());
         }
 
-        private IEnumerator DropOne(BallView ball)
+        private bool PrepareBonusBallForFall(BallView ball)
         {
             if (ball == null || ball.IsReleased)
-                yield break;
+                return false;
 
-            // 从网格中摘出来，避免球阵移动逻辑继续拖它
+            // 先从网格中摘出并切为干净 Kinematic 静止状态，待波浪点名到它时再下落
             if (ball.HasGridPosition && grid != null)
                 grid.RemoveBall(ball);
 
             ball.transform.SetParent(null, true);
 
-            Rigidbody body = ball.Body;
-
-            if (body != null)
-            {
-                body.isKinematic = false;
-                body.useGravity = true;
-                body.detectCollisions = true;
-                body.velocity = Vector3.down * downwardSpeed;
-            }
+            if (fallingLayer != -1)
+                SetLayerRecursively(ball.gameObject, fallingLayer);
 
             Collider col = ball.GetComponent<Collider>();
-
             if (col != null)
-                col.enabled = true;
-
-            // 等它掉出视野
-            while (ball != null && ball.transform.position.y > despawnY)
-                yield return null;
-
-            if (ball != null)
             {
+                col.enabled = true;
+                col.isTrigger = false;
+            }
+
+            ball.ResetBodyToKinematic(true);
+            return true;
+        }
+
+        private IEnumerator CascadeBonusBallsRoutine(List<BallView> stagedBalls)
+        {
+            if (stagedBalls == null || stagedBalls.Count == 0)
+                yield break;
+
+            float totalDuration = stagedBalls.Count > 1
+                ? Mathf.Min(dropCascadeMaxDuration, dropCascadeStepDelay * (stagedBalls.Count - 1))
+                : 0f;
+            float stepDelay = (stagedBalls.Count > 1 && totalDuration > 0f)
+                ? totalDuration / (stagedBalls.Count - 1)
+                : 0f;
+
+            HexGridLayout layout = grid != null ? grid.GetComponent<HexGridLayout>() : null;
+            Vector3 normal = layout != null && layout.SurfaceNormal.sqrMagnitude > 0.001f
+                ? layout.SurfaceNormal.normalized
+                : Vector3.up;
+            Vector3 lateralAxis = layout != null
+                ? layout.transform.right.normalized
+                : Vector3.right;
+
+            float elapsed = 0f;
+            int index = 0;
+
+            while (index < stagedBalls.Count)
+            {
+                while (index < stagedBalls.Count && (stepDelay <= 0f || elapsed >= index * stepDelay))
+                {
+                    BallView ball = stagedBalls[index];
+                    index++;
+
+                    if (!StartBonusBallFall(ball, normal, lateralAxis))
+                        pendingCount = Mathf.Max(0, pendingCount - 1);
+                }
+
+                if (index < stagedBalls.Count)
+                {
+                    yield return null;
+                    elapsed += Time.deltaTime;
+                }
+            }
+        }
+
+        private bool StartBonusBallFall(BallView ball, Vector3 normal, Vector3 lateralAxis)
+        {
+            if (ball == null || ball.IsReleased)
+                return false;
+
+            BallFallController fallController =
+                ball.GetComponent<BallFallController>();
+
+            if (fallController == null)
+                fallController = ball.gameObject.AddComponent<BallFallController>();
+
+            fallController.OnFallFinished -= OnBonusBallFallFinished;
+            fallController.OnFallFinished += OnBonusBallFallFinished;
+
+            Vector3 scatterVel =
+                lateralAxis * UnityEngine.Random.Range(-dropLateralScatter, dropLateralScatter) +
+                normal * UnityEngine.Random.Range(0.45f, 1.15f);
+
+            fallController.FallDirectly(
+                downwardSpeed,
+                despawnY,
+                passUnderGrid: false,
+                activeGrid: null,
+                extraVelocity: scatterVel,
+                skipInitialBoardSink: true
+            );
+
+            if (!fallController.IsFalling)
+            {
+                fallController.OnFallFinished -= OnBonusBallFallFinished;
                 resolvedBalls.Add(ball);
 
                 if (!ball.IsReleased && pool != null)
                     pool.Release(ball);
+
+                return false;
             }
 
+            BallFlightEffects.Get().PlayPopBurst(
+                ball.transform.position,
+                new Color(1f, 0.84f, 0.28f, 1f),
+                0.38f * Mathf.Max(0.1f, Mathf.Abs(ball.transform.localScale.x))
+            );
+
+            return true;
+        }
+
+        private void OnBonusBallFallFinished(BallView ball)
+        {
+            if (ball == null)
+                return;
+
+            BallFallController fallController =
+                ball.GetComponent<BallFallController>();
+
+            if (fallController != null)
+                fallController.OnFallFinished -= OnBonusBallFallFinished;
+
+            resolvedBalls.Add(ball);
+
+            if (!ball.IsReleased && pool != null)
+                pool.Release(ball);
+
             pendingCount = Mathf.Max(0, pendingCount - 1);
+        }
+
+        private static void SetLayerRecursively(GameObject target, int layer)
+        {
+            if (target == null)
+                return;
+
+            target.layer = layer;
+
+            foreach (Transform child in target.transform)
+                SetLayerRecursively(child.gameObject, layer);
         }
 
         private IEnumerator SettleRoutine()
@@ -310,6 +478,29 @@ namespace HexBubble
             {
                 elapsed += Time.deltaTime;
                 yield return null;
+            }
+
+            // 超时兜底：将仍未结束掉落的奖励球强制收尾回池
+            if (pendingCount > 0)
+            {
+                for (int i = 0; i < bonusBalls.Count; i++)
+                {
+                    BallView ball = bonusBalls[i];
+                    if (ball == null || ball.IsReleased)
+                        continue;
+
+                    BallFallController fall = ball.GetComponent<BallFallController>();
+                    if (fall != null && fall.IsFalling)
+                    {
+                        fall.FinishFall();
+                    }
+                    else if (pool != null)
+                    {
+                        resolvedBalls.Add(ball);
+                        pool.Release(ball);
+                    }
+                }
+                pendingCount = 0;
             }
 
             if (settleDelay > 0f)
@@ -394,8 +585,22 @@ namespace HexBubble
             CollectedCount = 0;
             CollectedScore = 0;
 
-            // 奖励球本身由 BallGrid.ClearBalls 统一回收，
-            // 这里只清空引用，避免持有已回收对象。
+            for (int i = 0; i < bonusBalls.Count; i++)
+            {
+                BallView ball = bonusBalls[i];
+                if (ball == null)
+                    continue;
+
+                BallFallController fall = ball.GetComponent<BallFallController>();
+                if (fall != null)
+                    fall.OnFallFinished -= OnBonusBallFallFinished;
+
+                // 网格内的奖励球由 BallGrid.ClearBalls 统一回收；正在掉落的在此清理
+                if (!ball.HasGridPosition && !ball.IsReleased && pool != null)
+                    pool.Release(ball);
+            }
+
+            // 仅清空引用，避免持有已回收对象。
             bonusBalls.Clear();
             resolvedBalls.Clear();
         }

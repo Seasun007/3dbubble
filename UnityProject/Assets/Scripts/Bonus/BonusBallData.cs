@@ -49,7 +49,7 @@ namespace HexBubble
         [Header("奖励球分值")]
         [Tooltip("每消除一个奖励球获得的分值")]
         [Min(0)]
-        public int scorePerBall = 150;
+        public int scorePerBall = 30;
 
         public BonusBallData Build()
         {

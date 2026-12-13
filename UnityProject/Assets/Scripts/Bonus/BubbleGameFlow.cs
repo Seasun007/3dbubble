@@ -48,6 +48,15 @@ namespace HexBubble
         [Tooltip("球阵清空后延迟多久开始奖励球演出")]
         [SerializeField, Min(0f)] private float clearToBonusDelay = 0.35f;
 
+        /// <summary>主菜单是否正在展示（打开时拦截局内瞄准发射与胜负轮询，避免背后误操作）。</summary>
+        public static bool IsInMainMenu { get; set; }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticState()
+        {
+            IsInMainMenu = false;
+        }
+
         public BubbleGameState State { get; private set; } = BubbleGameState.Playing;
         public BubbleGameResult Result { get; private set; } = BubbleGameResult.None;
 
@@ -82,19 +91,22 @@ namespace HexBubble
         public int RemainingShots =>
             launcher != null ? launcher.RemainingShots : 0;
 
-        /// <summary>球阵中剩余普通球数量（不含奖励球）。</summary>
+        /// <summary>球阵中剩余普通球数量（不含奖励球，O(1) 读取缓存）。</summary>
         public int RemainingBalls =>
-            grid != null ? grid.CountBallsWhereNot(IsBonusBall) : 0;
+            grid != null ? grid.NormalBallCount : 0;
 
         /// <summary>球阵中剩余奖励球数量。</summary>
         public int RemainingBonusBalls =>
             bonusManager != null ? bonusManager.RemainingBonusBallCount : 0;
 
         /// <summary>普通球消除一个的基础分。</summary>
-        [SerializeField, Min(0)] private int scorePerBall = 10;
+        [SerializeField, Min(0)] private int scorePerBall = 5;
 
-        /// <summary>同色连锁每多一球的额外系数（4 连比 3 连每球更值钱）。</summary>
-        [SerializeField, Min(1f)] private float comboMultiplier = 1.35f;
+        /// <summary>同色连锁每多一球的额外系数（温和递进，避免分数膨胀）。</summary>
+        [SerializeField, Min(1f)] private float comboMultiplier = 1.1f;
+
+        /// <summary>悬空掉落球相对基础分的倍率。</summary>
+        [SerializeField, Min(0f)] private float floatingScoreMultiplier = 1f;
 
         /// <summary>结算完成事件，参数为本局结果快照。</summary>
         public event Action<BubbleGameSnapshot> Settled;
@@ -137,6 +149,9 @@ namespace HexBubble
 
         private void Update()
         {
+            if (IsInMainMenu)
+                return;
+
             if (State != BubbleGameState.Playing)
                 return;
 
@@ -146,16 +161,23 @@ namespace HexBubble
                 if (grid == null)
                     return;
 
-                if (grid.CountBalls() <= 0)
+                if (grid.TotalBallCount <= 0)
                     return;
 
                 levelReady = true;
             }
 
+            // 优先判定清空胜利，避免同帧被触底/弹药误判覆盖
+            CheckClear();
+            if (State != BubbleGameState.Playing)
+                return;
+
             if (enableDefeatCheck)
                 CheckDefeat();
 
-            CheckClear();
+            if (State != BubbleGameState.Playing)
+                return;
+
             CheckOutOfAmmo();
         }
 
@@ -173,7 +195,7 @@ namespace HexBubble
             if (launcher.HasAmmo)
                 return;
 
-            if (grid.CountBallsWhereNot(IsBonusBall) <= 0)
+            if (grid.NormalBallCount <= 0)
                 return;
 
             // 等最后一发飞行的球处理完再判，避免误杀
@@ -201,17 +223,34 @@ namespace HexBubble
             if (grid.RowCount <= 0)
                 return;
 
+            // 球阵正在前后移动动画、或回合/掉落结算中不判触底，避免后移首帧误判
+            if (grid.IsShifting || launcher.IsRoundResolving)
+                return;
+
+            if (detachManager != null && detachManager.HasActiveFalls)
+                return;
+
             int frontRow = FindFrontNormalRow();
 
             if (frontRow < 0)
                 return;
 
-            Vector3 frontRowPos = grid.GetWorldPosition(
-                new GridPosition(frontRow, 0));
+            // 使用逻辑目标布局位置而非动画临时位置，彻底避免后移缓动期间距离误判
+            Vector3 frontRowPos = grid.GetTargetWorldPosition(
+                new GridPosition(frontRow, 0), 0);
 
             Vector3 muzzlePos = launcher.GetLaunchWorldPosition();
 
-            if (Vector3.Distance(frontRowPos, muzzlePos) <= dangerDistance)
+            // 沿棋盘前向方向计算垂直距离，避免第 0 列横向偏移导致误判/漏判
+            Vector3 forwardDir = layout.ForwardDirection;
+            if (forwardDir.sqrMagnitude < 0.0001f)
+                forwardDir = Vector3.down;
+            else
+                forwardDir.Normalize();
+
+            float forwardDist = Vector3.Dot(muzzlePos - frontRowPos, forwardDir);
+
+            if (forwardDist <= dangerDistance)
                 Settle(BubbleGameResult.Defeat);
         }
 
@@ -230,7 +269,7 @@ namespace HexBubble
                     if (ball == null)
                         continue;
 
-                    if (bonusManager != null && bonusManager.IsBonusBall(ball))
+                    if (IsBonusBall(ball))
                         continue;
 
                     return r;
@@ -255,7 +294,7 @@ namespace HexBubble
             if (grid == null)
                 return;
 
-            int normalRemaining = grid.CountBallsWhereNot(IsBonusBall);
+            int normalRemaining = grid.NormalBallCount;
 
             if (normalRemaining > 0)
                 return;
@@ -321,8 +360,9 @@ namespace HexBubble
             if (State == BubbleGameState.Settled)
                 return;
 
-            SetState(BubbleGameState.Settled);
+            // 先写 Result 再发 StateChanged，确保监听者在回调中读到的是最终胜负结果
             Result = result;
+            SetState(BubbleGameState.Settled);
 
             var snapshot = new BubbleGameSnapshot
             {
@@ -353,10 +393,23 @@ namespace HexBubble
 
             ClearedCount += ballCount;
 
-            // 连锁越长，单球价值越高，但增长放缓，避免后期分数爆炸。
-            float combo = Mathf.Pow(comboMultiplier, Mathf.Max(0, ballCount - 3));
+            // 限制连击指数上限（最多 6 级 ≈ 1.77 倍），避免大团消除分数爆炸
+            int cappedBonusSteps = Mathf.Min(6, Mathf.Max(0, ballCount - 3));
+            float combo = Mathf.Pow(comboMultiplier, cappedBonusSteps);
 
             ClearScore += Mathf.RoundToInt(scorePerBall * ballCount * combo);
+        }
+
+        /// <summary>
+        /// 失去支撑的悬空普通球掉落时调用，计入总消除球数并给予掉落加分。
+        /// </summary>
+        public void ReportFloatingClear(int floatingCount)
+        {
+            if (State == BubbleGameState.Settled || floatingCount <= 0)
+                return;
+
+            ClearedCount += floatingCount;
+            ClearScore += Mathf.RoundToInt(scorePerBall * floatingScoreMultiplier * floatingCount);
         }
 
         /// <summary>

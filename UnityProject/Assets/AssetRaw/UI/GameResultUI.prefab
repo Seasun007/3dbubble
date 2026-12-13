@@ -333,7 +333,7 @@ GameObject:
   - component: {fileID: 9000010000000000013}
   - component: {fileID: 1369766421000715393}
   m_Layer: 5
-  m_Name: m_rectMask
+  m_Name: m_rectContent
   m_TagString: Untagged
   m_Icon: {fileID: 0}
   m_NavMeshLayer: 0

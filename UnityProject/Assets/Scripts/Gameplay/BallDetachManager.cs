@@ -25,6 +25,30 @@ namespace HexBubble
         [SerializeField, Min(0f)]
         private float maxSpreadDelay = 0.08f;
 
+        [Header("多米诺波浪律动设置")]
+        [SerializeField]
+        private bool useDominoCascade = true;
+
+        [Tooltip("同色球多米诺波浪扩散每单位延迟")]
+        [SerializeField, Min(0f)]
+        private float cascadeSpreadPerUnit = 0.018f;
+
+        [Tooltip("同色球波浪最大总延迟")]
+        [SerializeField, Min(0f)]
+        private float cascadeMaxDelay = 0.08f;
+
+        [Tooltip("同一批悬空球是否统一起落时间（关闭后再按浮空组内依次间隔掉落）")]
+        [SerializeField]
+        private bool syncFloatingDropStartTime = true;
+
+        [Tooltip("悬空球非同步模式下的组内步长（秒）")]
+        [SerializeField, Min(0f)]
+        private float floatCascadeStepDelay = 0.014f;
+
+        [Tooltip("悬空球非同步模式下的总延迟上限（秒）")]
+        [SerializeField, Min(0f)]
+        private float floatCascadeMaxDelay = 0.14f;
+
         [Header("掉落球图层")]
         [SerializeField]
         private string fallingLayerName = "FallingBall";
@@ -62,6 +86,15 @@ namespace HexBubble
                     "请先在 Unity 中创建该 Layer。"
                 );
             }
+            else
+            {
+                // 掉落球之间互相忽略防乱弹；保留与 GridBall 的碰撞，让掉落球在球阵表面滚动
+                Physics.IgnoreLayerCollision(fallingLayer, fallingLayer, true);
+
+                int gridLayer = LayerMask.NameToLayer("GridBall");
+                if (gridLayer != -1)
+                    Physics.IgnoreLayerCollision(gridLayer, fallingLayer, false);
+            }
 
             if (fallingBallRoot == null)
                 fallingBallRoot = transform;
@@ -91,40 +124,193 @@ namespace HexBubble
                 return;
 
             StartCoroutine(
-                ProcessMatchedBalls(preparedBalls, popCenter)
+                ProcessMatchedBalls(preparedBalls, popCenter, grid)
             );
         }
 
         /// <summary>
         /// 分离失去支撑的悬空球。
-        /// 悬空球直接进入物理掉落。
+        /// 先按六边形连通性划分为独立悬空组，整组统一判定正常掉落或下穿，并以统一时间整齐脱离，避免多组混杂分裂。
         /// </summary>
         public void DetachFloatingBalls(
             BallGrid grid,
-            List<BallView> floatingBalls)
+            List<BallView> floatingBalls,
+            Vector3? cascadeOrigin = null)
         {
             if (floatingBalls == null || floatingBalls.Count == 0)
                 return;
+
+            var originalPositions = new Dictionary<BallView, GridPosition>(floatingBalls.Count);
+            var posToBall = new Dictionary<GridPosition, BallView>(floatingBalls.Count);
+            for (int i = 0; i < floatingBalls.Count; i++)
+            {
+                BallView b = floatingBalls[i];
+                if (b != null && b.HasGridPosition)
+                {
+                    originalPositions[b] = b.GridPosition;
+                    posToBall[b.GridPosition] = b;
+                }
+            }
 
             List<BallView> preparedBalls = PrepareBalls(
                 grid,
                 floatingBalls
             );
 
+            if (preparedBalls.Count == 0)
+                return;
+
+            // 先按六边形连通性分成各个独立悬空组；整组统一判定是否下方有阻挡球，防止同一片球被撕成两层速度
+            var passUnderMap = BuildIslandPassUnderMap(grid, preparedBalls, originalPositions, posToBall);
+
+            if (syncFloatingDropStartTime || !useDominoCascade)
+            {
+                for (int i = 0; i < preparedBalls.Count; i++)
+                {
+                    BallView ball = preparedBalls[i];
+                    if (ball == null || ball.IsReleased || !activeFallingBalls.Contains(ball))
+                        continue;
+
+                    BallFallController fallController = ball.GetComponent<BallFallController>();
+                    if (fallController == null)
+                        continue;
+
+                    bool passUnderGrid = passUnderMap.TryGetValue(ball, out bool under) && under;
+                    fallController.FallDirectly(passUnderGrid, grid);
+                }
+                return;
+            }
+
+            var passUnderFlags = new List<bool>(preparedBalls.Count);
             for (int i = 0; i < preparedBalls.Count; i++)
             {
                 BallView ball = preparedBalls[i];
+                passUnderFlags.Add(ball != null && passUnderMap.TryGetValue(ball, out bool under) && under);
+            }
 
-                if (ball == null || ball.IsReleased)
+            StartCoroutine(ProcessFloatingBalls(preparedBalls, passUnderFlags, grid));
+        }
+
+        private static Dictionary<BallView, bool> BuildIslandPassUnderMap(
+            BallGrid grid,
+            List<BallView> preparedBalls,
+            Dictionary<BallView, GridPosition> originalPositions,
+            Dictionary<GridPosition, BallView> posToBall)
+        {
+            var result = new Dictionary<BallView, bool>(preparedBalls.Count);
+            var visited = new HashSet<BallView>();
+            var queue = new Queue<BallView>();
+            var island = new List<BallView>();
+            var neighbors = new List<GridPosition>(6);
+
+            for (int i = 0; i < preparedBalls.Count; i++)
+            {
+                BallView seed = preparedBalls[i];
+                if (seed == null || visited.Contains(seed))
                     continue;
 
-                BallFallController fallController =
-                    ball.GetComponent<BallFallController>();
+                island.Clear();
+                queue.Clear();
+                visited.Add(seed);
+                queue.Enqueue(seed);
 
-                if (fallController == null)
-                    continue;
+                bool islandBlockedBelow = false;
 
-                fallController.FallDirectly();
+                while (queue.Count > 0)
+                {
+                    BallView cur = queue.Dequeue();
+                    island.Add(cur);
+
+                    if (!originalPositions.TryGetValue(cur, out GridPosition curPos))
+                        continue;
+
+                    if (!islandBlockedBelow && HasRemainingBlockerBelow(grid, curPos))
+                        islandBlockedBelow = true;
+
+                    if (grid == null)
+                        continue;
+
+                    neighbors.Clear();
+                    grid.GetNeighbors(curPos, neighbors);
+                    for (int n = 0; n < neighbors.Count; n++)
+                    {
+                        if (posToBall.TryGetValue(neighbors[n], out BallView nb) &&
+                            nb != null &&
+                            visited.Add(nb))
+                        {
+                            queue.Enqueue(nb);
+                        }
+                    }
+                }
+
+                for (int k = 0; k < island.Count; k++)
+                    result[island[k]] = islandBlockedBelow;
+            }
+
+            return result;
+        }
+
+        private static bool HasRemainingBlockerBelow(BallGrid grid, GridPosition origPos)
+        {
+            if (grid == null || grid.RowCount <= 0)
+                return false;
+
+            int minCol = Mathf.Max(0, origPos.Col - 2);
+            int maxCol = Mathf.Min(grid.ColumnCount - 1, origPos.Col + 2);
+
+            for (int r = origPos.Row + 1; r < grid.RowCount; r++)
+            {
+                for (int c = minCol; c <= maxCol; c++)
+                {
+                    if (!grid.IsEmpty(new GridPosition(r, c)))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        private IEnumerator ProcessFloatingBalls(
+            List<BallView> balls,
+            List<bool> passUnderFlags,
+            BallGrid grid)
+        {
+            if (balls == null || balls.Count == 0)
+                yield break;
+
+            float totalDuration = balls.Count > 1
+                ? Mathf.Min(floatCascadeMaxDelay, floatCascadeStepDelay * (balls.Count - 1))
+                : 0f;
+            float stepDelay = (balls.Count > 1 && totalDuration > 0f)
+                ? totalDuration / (balls.Count - 1)
+                : 0f;
+
+            float elapsed = 0f;
+            int index = 0;
+
+            while (index < balls.Count)
+            {
+                while (index < balls.Count && (stepDelay <= 0f || elapsed >= index * stepDelay))
+                {
+                    BallView ball = balls[index];
+                    bool passUnderGrid = index < passUnderFlags.Count && passUnderFlags[index];
+                    index++;
+
+                    if (ball == null || ball.IsReleased || !activeFallingBalls.Contains(ball))
+                        continue;
+
+                    BallFallController fallController = ball.GetComponent<BallFallController>();
+                    if (fallController == null)
+                        continue;
+
+                    fallController.FallDirectly(passUnderGrid, grid);
+                }
+
+                if (index < balls.Count)
+                {
+                    yield return null;
+                    elapsed += Time.deltaTime;
+                }
             }
         }
 
@@ -156,6 +342,9 @@ namespace HexBubble
                 // 防止同一个球重复进入掉落流程。
                 if (activeFallingBalls.Contains(ball))
                     continue;
+
+                // 若该球仍有受击弹簧偏移/缩放，脱离前先复位，避免捕获到受击临时缩放
+                BallImpactFeedback.TryGet()?.ClearBall(ball);
 
                 // 从网格移除。
                 if (grid != null && ball.HasGridPosition)
@@ -205,21 +394,8 @@ namespace HexBubble
                 fallController.OnFallFinished -= OnBallFallFinished;
                 fallController.OnFallFinished += OnBallFallFinished;
 
-                // 准备 Rigidbody。
-                Rigidbody body = ball.GetComponent<Rigidbody>();
-
-                if (body != null)
-                {
-                    body.isKinematic = false;
-
-                    body.velocity = Vector3.zero;
-                    body.angularVelocity = Vector3.zero;
-
-                    body.useGravity = false;
-
-                    body.isKinematic = true;
-                    body.detectCollisions = true;
-                }
+                // 准备 Rigidbody（确保为干净的 Kinematic + Discrete 状态）。
+                ball.ResetBodyToKinematic(true);
 
                 // 加入正在掉落的集合。
                 activeFallingBalls.Add(ball);
@@ -257,9 +433,16 @@ namespace HexBubble
         /// </summary>
         private IEnumerator ProcessMatchedBalls(
             List<BallView> balls,
-            Vector3 popCenter)
+            Vector3 popCenter,
+            BallGrid grid)
         {
             int totalStarted = 0;
+            float unitDelay = useDominoCascade
+                ? Mathf.Min(spreadDelayPerUnit, cascadeSpreadPerUnit)
+                : spreadDelayPerUnit;
+            float delayCap = useDominoCascade
+                ? Mathf.Min(maxSpreadDelay, cascadeMaxDelay)
+                : maxSpreadDelay;
 
             for (int i = 0; i < balls.Count; i++)
             {
@@ -274,16 +457,17 @@ namespace HexBubble
                 );
 
                 float delay = Mathf.Clamp(
-                    distance * spreadDelayPerUnit,
+                    distance * unitDelay,
                     0f,
-                    maxSpreadDelay
+                    delayCap
                 );
 
                 StartCoroutine(
                     PopBallAfterDelay(
                         ball,
                         delay,
-                        popCenter
+                        popCenter,
+                        grid
                     )
                 );
 
@@ -303,7 +487,8 @@ namespace HexBubble
         private IEnumerator PopBallAfterDelay(
             BallView ball,
             float delay,
-            Vector3 popCenter)
+            Vector3 popCenter,
+            BallGrid grid)
         {
             if (delay > 0f)
                 yield return new WaitForSeconds(delay);
@@ -320,7 +505,7 @@ namespace HexBubble
             if (fallController == null)
                 yield break;
 
-            fallController.PopAndFall(popCenter);
+            fallController.PopAndFall(popCenter, grid);
         }
 
         /// <summary>
@@ -342,10 +527,13 @@ namespace HexBubble
 
             if (ballPool != null && !ball.IsReleased)
             {
+                // Release 内部会回调 NotifyBallReleased
                 ballPool.Release(ball);
             }
-
-            NotifyBallReleased(ball);
+            else
+            {
+                NotifyBallReleased(ball);
+            }
         }
 
         /// <summary>

@@ -12,6 +12,7 @@ namespace HexBubble
         [SerializeField] private BallLauncher launcher;
         [SerializeField] private TrajectoryPredictor predictor;
         [SerializeField] private Transform launcherMuzzle;
+        [SerializeField] private BubbleGameFlow gameFlow;
 
         [Header("Aim Settings")]
         [SerializeField] private float minimumAimDistance = 0.15f;
@@ -31,10 +32,41 @@ namespace HexBubble
         {
             if (inputCamera == null)
                 inputCamera = Camera.main;
+
+            if (gameFlow == null)
+                gameFlow = FindObjectOfType<BubbleGameFlow>();
+        }
+
+        private bool IsGameplayInputAllowed()
+        {
+            if (Time.timeScale <= 0f)
+                return false;
+
+            if (BubbleGameFlow.IsInMainMenu)
+                return false;
+
+            if (Launcher.LoadingTransitionAnimator.IsTransitioning)
+                return false;
+
+            if (gameFlow != null && gameFlow.State != BubbleGameState.Playing)
+                return false;
+
+            return true;
         }
 
         private void Update()
         {
+            if (!IsGameplayInputAllowed())
+            {
+                if (aiming || isClickingBall)
+                {
+                    CancelAim();
+                    isClickingBall = false;
+                    activeFingerId = -1;
+                }
+                return;
+            }
+
             if (Input.touchCount > 0)
             {
                 HandleTouch();
@@ -86,10 +118,15 @@ namespace HexBubble
                         if (aiming)
                             UpdateAim(touch.position);
                     }
-                    else if (touch.phase == TouchPhase.Ended ||
-                             touch.phase == TouchPhase.Canceled)
+                    else if (touch.phase == TouchPhase.Ended)
                     {
                         ProcessPointerUp(touch.position);
+                    }
+                    else if (touch.phase == TouchPhase.Canceled)
+                    {
+                        CancelAim();
+                        isClickingBall = false;
+                        activeFingerId = -1;
                     }
                 }
             }
@@ -140,7 +177,9 @@ namespace HexBubble
                 float dragDist =
                     Vector2.Distance(screenPos, pointerDownPos);
 
-                if (dragDist < 50f)
+                float maxClickDrag = 50f * Mathf.Max(0.5f, Screen.height > 0 ? Screen.height / 1080f : 1f);
+
+                if (dragDist < maxClickDrag)
                 {
                     if (launcher.IsPointerOnMainBall(screenPos) ||
                         launcher.IsPointerOnBackupBall(screenPos))
@@ -198,10 +237,14 @@ namespace HexBubble
                 direction
             );
 
-            // 超出允许角度，取消整个瞄准过程
+            // 超出允许角度时暂隐瞄准线并清空方向，但不中断 aiming，拖回有效区可无缝恢复瞄准
             if (angle > maxAimAngle)
             {
-                CancelAim();
+                currentDirection = Vector2.zero;
+
+                if (predictor != null)
+                    predictor.Hide();
+
                 return;
             }
 

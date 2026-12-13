@@ -1,12 +1,19 @@
 using UnityEngine;
 using UnityEngine.UI;
 using SimpleFramework;
+using Cysharp.Threading.Tasks;
 using HexBubble;
+using Launcher;
 namespace GameLogic
 {
 	[Window(UILayer.UI, location: "ResourceGameUI")]
 	public class ResourceGameUI : UIWindow
 	{
+		private const string PrefsMusicMuteKey = "HexBubble_MusicMute";
+		private const string PrefsSoundMuteKey = "HexBubble_SoundMute";
+		private const string PrefsMusicVolKey = "HexBubble_MusicVolume";
+		private const string PrefsSoundVolKey = "HexBubble_SoundVolume";
+
 		#region 脚本工具生成的代码
 
 		private RectTransform _rectContent;
@@ -44,6 +51,75 @@ namespace GameLogic
 
 		#endregion
 
+		#region 关卡与音频状态同步
+
+		private bool _musicMuted;
+		private bool _soundMuted;
+
+		protected override void RegisterEvent()
+		{
+			LevelManager.LevelChanged -= OnLevelChanged;
+			LevelManager.LevelChanged += OnLevelChanged;
+		}
+
+		protected override void OnCreate()
+		{
+			RefreshLevelText();
+			LoadAndRefreshAudioState();
+		}
+
+		protected override void OnRefresh()
+		{
+			RefreshLevelText();
+			LoadAndRefreshAudioState();
+		}
+
+		protected override void OnDestroy()
+		{
+			LevelManager.LevelChanged -= OnLevelChanged;
+		}
+
+		private void OnLevelChanged(int levelNumber)
+		{
+			if (_textTitle != null)
+				_textTitle.text = LevelManager.FormatLevelTitle(levelNumber);
+		}
+
+		private void RefreshLevelText()
+		{
+			if (_textTitle != null)
+				_textTitle.text = LevelManager.FormatLevelTitle(LevelManager.GetActiveLevelNumber());
+		}
+
+		private void LoadAndRefreshAudioState()
+		{
+			_musicMuted = PlayerPrefs.GetInt(PrefsMusicMuteKey, 0) == 1;
+			_soundMuted = PlayerPrefs.GetInt(PrefsSoundMuteKey, 0) == 1;
+			RefreshAudioLabels();
+			ApplyMasterAudio();
+		}
+
+		private void RefreshAudioLabels()
+		{
+			if (_textTitleMusic != null)
+				_textTitleMusic.text = _musicMuted ? "音乐：关" : "音乐：开";
+
+			if (_textTitleSound != null)
+				_textTitleSound.text = _soundMuted ? "音效：关" : "音效：开";
+		}
+
+		private void ApplyMasterAudio()
+		{
+			float musicVol = Mathf.Clamp01(PlayerPrefs.GetFloat(PrefsMusicVolKey, 1f));
+			float soundVol = Mathf.Clamp01(PlayerPrefs.GetFloat(PrefsSoundVolKey, 1f));
+			float effective = (_musicMuted && _soundMuted)
+				? 0f
+				: Mathf.Max(_musicMuted ? 0f : musicVol, _soundMuted ? 0f : soundVol);
+			AudioListener.volume = Mathf.Clamp01(effective);
+		}
+
+		#endregion
+
 		#region 事件回调
 		private void OnClickCloseBtn()
 		{
@@ -55,16 +131,26 @@ namespace GameLogic
 		}
 		private void OnClickMusicBtn()
 		{
+			_musicMuted = !_musicMuted;
+			PlayerPrefs.SetInt(PrefsMusicMuteKey, _musicMuted ? 1 : 0);
+			PlayerPrefs.Save();
+			RefreshAudioLabels();
+			ApplyMasterAudio();
 		}
 		private void OnClickSoundBtn()
 		{
+			_soundMuted = !_soundMuted;
+			PlayerPrefs.SetInt(PrefsSoundMuteKey, _soundMuted ? 1 : 0);
+			PlayerPrefs.Save();
+			RefreshAudioLabels();
+			ApplyMasterAudio();
 		}
 		private void OnClickRetryBtn()
 		{
-			// 恢复游戏时间
-			Time.timeScale = 1f;
+			if (LoadingTransitionAnimator.IsTransitioning)
+				return;
 
-			// 获取关卡管理器
+			// 获取关卡管理器（先检查，避免找不到时白扣体力）
 			LevelManager levelManager =
 				UnityEngine.Object.FindObjectOfType<LevelManager>();
 
@@ -74,26 +160,38 @@ namespace GameLogic
 				return;
 			}
 
-			// 关闭暂停界面
-			Close();
+			// 重新开始消耗 1 点体力；体力不足则直接弹出补充体力弹窗（看完广告 +1 即可直接重开）
+			if (!StaminaSystem.TryConsume(StaminaSystem.CostPerGame))
+			{
+				GameModule.UI.ShowUIAsync<StaminaAddUI>();
+				return;
+			}
 
-			// 重新开始当前关卡
-			levelManager.RestartLevel();
+			// 恢复游戏时间并通过过场动画平滑重建当前关卡
+			Time.timeScale = 1f;
 
+			LoadingTransitionAnimator.RunTransitionAsync(async () =>
+			{
+				Close();
+				levelManager.RestartLevel();
+				await UniTask.Yield();
+			}, "正在重新加载关卡...").Forget();
 		}
 		private void OnClickBackBtn()
 		{
-			// 恢复游戏时间
+			if (LoadingTransitionAnimator.IsTransitioning)
+				return;
+
+			// 返回主菜单时先锁定局内瞄准发射，避免过场期间误操作
+			BubbleGameFlow.IsInMainMenu = true;
 			Time.timeScale = 1f;
 
-			// 关闭暂停界面
-			Close();
-
-			// 关闭游戏 HUD
-			GameModule.UI.CloseUI<GamePlayUI>();
-
-			// 重新打开主菜单
-			GameModule.UI.ShowUIAsync<GameMainUI>();
+			LoadingTransitionAnimator.RunTransitionAsync(async () =>
+			{
+				Close();
+				GameModule.UI.CloseUI<GamePlayUI>();
+				await GameModule.UI.ShowUIAsyncAwait<GameMainUI>();
+			}, "正在返回主页...").Forget();
 		}
 		#endregion
 	}

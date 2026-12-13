@@ -15,6 +15,9 @@ namespace HexBubble
         [SerializeField]
         private BallDetachManager detachManager;
 
+        [SerializeField]
+        private BallLauncher launcher;
+
         [Header("球阵平滑移动设置")]
         [SerializeField, Min(0.01f)]
         private float shiftDuration = 0.3f;
@@ -23,15 +26,27 @@ namespace HexBubble
         private AnimationCurve shiftCurve =
             AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
 
-        private bool forwardShiftRequestQueued;
         private bool isShifting;
+        private bool pendingForwardShift;
 
         private Vector3 targetLocalOrigin;
 
         private BallView[,] cells;
 
+        public int TotalBallCount { get; private set; }
+        public int NormalBallCount { get; private set; }
+
         public int RowCount => rowCount;
         public int ColumnCount => columnCount;
+        public float Spacing => layout != null ? layout.HorizontalSpacing : 1f;
+        public int RowParityOffset => layout != null ? layout.RowParityOffset : 0;
+        public bool IsShifting => isShifting;
+        public bool HasPendingForwardShift => pendingForwardShift;
+
+        public void GetNeighbors(GridPosition pos, List<GridPosition> results)
+        {
+            HexGridNeighbor.GetNeighbors(pos, results, RowParityOffset);
+        }
 
         private void Awake()
         {
@@ -41,8 +56,19 @@ namespace HexBubble
             if (detachManager == null)
                 detachManager = FindObjectOfType<BallDetachManager>();
 
+            if (launcher == null)
+                launcher = FindObjectOfType<BallLauncher>();
+
             if (layout != null)
                 targetLocalOrigin = layout.LocalOrigin;
+        }
+
+        private void Update()
+        {
+            if (!pendingForwardShift)
+                return;
+
+            TryFlushPendingForwardShift();
         }
 
         public void InitializeDimensions(int rows, int cols)
@@ -62,7 +88,9 @@ namespace HexBubble
             }
 
             isShifting = false;
-            forwardShiftRequestQueued = false;
+            pendingForwardShift = false;
+            TotalBallCount = 0;
+            NormalBallCount = 0;
         }
 
         public bool IsInside(GridPosition pos)
@@ -129,6 +157,9 @@ namespace HexBubble
             }
 
             cells[position.Row, position.Col] = ball;
+            TotalBallCount++;
+            if (ball.ColorType != BonusBallManager.BonusColorIndex)
+                NormalBallCount++;
 
             
 
@@ -137,22 +168,14 @@ namespace HexBubble
 
             ball.SetGridPosition(position);
 
-            if (ball.Body != null)
-            {
-                if (!ball.Body.isKinematic)
-                {
-                    ball.Body.velocity = Vector3.zero;
-                    ball.Body.angularVelocity = Vector3.zero;
-                }
-
-                ball.Body.useGravity = false;
-                ball.Body.isKinematic = true;
-            }
+            ball.ResetBodyToKinematic(true);
 
             Collider col = ball.GetComponent<Collider>();
 
             if (col != null)
                 col.enabled = true;
+
+            Physics.SyncTransforms();
 
             return true;
         }
@@ -171,6 +194,9 @@ namespace HexBubble
             }
 
             cells[pos.Row, pos.Col] = null;
+            TotalBallCount = Mathf.Max(0, TotalBallCount - 1);
+            if (ball.ColorType != BonusBallManager.BonusColorIndex)
+                NormalBallCount = Mathf.Max(0, NormalBallCount - 1);
 
             ball.ClearGridPosition();
 
@@ -378,14 +404,13 @@ namespace HexBubble
             cells = expanded;
             rowCount += count;
 
-            // 已有球的行号变了（+count），但世界位置要保持在原处，
-            // 因此把原点整体上移 count 行来抵消行号增加带来的下移。
-            // 只改目标原点，由 StartShiftAnimation 平滑过渡（与 ShiftBackwardOneRow 一致）。
+            // 已有球的行号变了（+count），但世界位置和奇偶行横向交错都要保持在原处，
+            // 因此立即把原点上移 count 行并同步奇偶行偏移，避免首帧瞬移再回弹及网格错位。
             targetLocalOrigin.y += layout.VerticalSpacing * count;
+            layout.SetLocalOrigin(targetLocalOrigin);
+            layout.AddRowParityOffset(count);
 
             RefreshBallWorldPositions();
-
-            StartShiftAnimation();
 
             Debug.Log(
                 $"[BallGrid] 顶部插入 {count} 行，当前行数={rowCount}"
@@ -441,33 +466,109 @@ namespace HexBubble
 
         public void RequestShiftForward()
         {
-            if (detachManager != null &&
-                detachManager.HasActiveFalls)
+            if (!NeedsForwardShift())
             {
-                if (forwardShiftRequestQueued)
-                    return;
-
-                forwardShiftRequestQueued = true;
-
-                detachManager.RunAfterAllFallsFinished(
-                    ExecuteQueuedShiftForward
-                );
-
-                Debug.Log(
-                    "[BallGrid] 当前有掉落球，自动前移等待中"
-                );
-
+                pendingForwardShift = false;
                 return;
             }
 
+            if (!CanExecutePendingForwardShift())
+            {
+                pendingForwardShift = true;
+                return;
+            }
+
+            pendingForwardShift = false;
             ExecuteAllPossibleForwardShifts();
         }
 
-        private void ExecuteQueuedShiftForward()
+        public void TryFlushPendingForwardShift()
         {
-            forwardShiftRequestQueued = false;
+            if (!pendingForwardShift)
+                return;
 
+            if (!NeedsForwardShift())
+            {
+                pendingForwardShift = false;
+                return;
+            }
+
+            if (!CanExecutePendingForwardShift())
+                return;
+
+            pendingForwardShift = false;
             ExecuteAllPossibleForwardShifts();
+        }
+
+        private bool NeedsForwardShift()
+        {
+            if (cells == null || rowCount <= 1 || layout == null)
+                return false;
+
+            int frontRow = rowCount - 1;
+            for (int c = 0; c < columnCount; c++)
+            {
+                if (cells[frontRow, c] != null)
+                    return false;
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        /// 查询指定世界位置所在纵向通道（当前行至最前排）是否仍有静止网格球，并返回当前近似行号。
+        /// 供同色消除球在球阵顶面跨空位律动滚落时使用。
+        /// </summary>
+        public bool TryGetTopEnvelopeAhead(
+            Vector3 worldPosition,
+            out float approxRow,
+            float laneHalfWidthInSpacings = 1.15f)
+        {
+            if (cells == null || layout == null || rowCount <= 0)
+            {
+                approxRow = 0f;
+                return false;
+            }
+
+            Vector3 localPos = layout.transform.InverseTransformPoint(worldPosition);
+            float vSpacing = Mathf.Max(0.01f, layout.VerticalSpacing);
+            float hSpacing = Mathf.Max(0.01f, layout.HorizontalSpacing);
+
+            approxRow = (layout.LocalOrigin.y - localPos.y) / vSpacing;
+            int startRow = Mathf.Clamp(Mathf.CeilToInt(approxRow - 0.55f), 0, rowCount);
+            float maxDx = hSpacing * laneHalfWidthInSpacings;
+
+            for (int r = startRow; r < rowCount; r++)
+            {
+                for (int c = 0; c < columnCount; c++)
+                {
+                    if (cells[r, c] == null)
+                        continue;
+
+                    float cellLocalX = layout.GetLocalPosition(new GridPosition(r, c)).x;
+                    if (Mathf.Abs(cellLocalX - localPos.x) <= maxDx)
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
+        private bool CanExecutePendingForwardShift()
+        {
+            if (detachManager == null)
+                detachManager = FindObjectOfType<BallDetachManager>();
+
+            if (launcher == null)
+                launcher = FindObjectOfType<BallLauncher>();
+
+            if (detachManager != null && detachManager.HasActiveFalls)
+                return false;
+
+            if (launcher != null && launcher.IsProjectileInFlight)
+                return false;
+
+            return true;
         }
 
         private void ExecuteAllPossibleForwardShifts()
@@ -583,8 +684,10 @@ namespace HexBubble
 
             layout.SetLocalOrigin(targetLocalOrigin);
             RefreshBallWorldPositions();
+            Physics.SyncTransforms();
 
             isShifting = false;
+            pendingForwardShift = false;
         }
 
         private void RefreshBallWorldPositions()
@@ -619,6 +722,8 @@ namespace HexBubble
             // 停止正在执行的球阵移动动画
             StopAllCoroutines();
 
+            BallImpactFeedback.TryGet()?.ClearAll();
+
             if (cells != null)
             {
                 for (int r = 0; r < rowCount; r++)
@@ -640,8 +745,11 @@ namespace HexBubble
 
             cells = null;
 
+            TotalBallCount = 0;
+            NormalBallCount = 0;
+
             isShifting = false;
-            forwardShiftRequestQueued = false;
+            pendingForwardShift = false;
 
             // 恢复球阵初始位置
             if (layout != null)

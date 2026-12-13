@@ -15,11 +15,13 @@ namespace HexBubble
         private Vector3 localOrigin = Vector3.zero;
 
         private Vector3 initialLocalOrigin;
+        private int rowParityOffset;
 
         public float HorizontalSpacing => horizontalSpacing;
         public float VerticalSpacing => verticalSpacing;
 
         public Vector3 LocalOrigin => localOrigin;
+        public int RowParityOffset => rowParityOffset;
 
         public Vector3 ForwardDirection => -transform.up;
 
@@ -42,8 +44,9 @@ namespace HexBubble
             GridPosition position,
             Vector3 origin)
         {
+            int parity = (position.Row + rowParityOffset) & 1;
             float rowOffset =
-                (position.Row % 2 == 0)
+                (parity == 0)
                 ? 0f
                 : horizontalSpacing * 0.5f;
 
@@ -93,9 +96,15 @@ namespace HexBubble
             localOrigin.y -= verticalSpacing;
         }
 
+        public void AddRowParityOffset(int deltaRows)
+        {
+            rowParityOffset = (rowParityOffset + deltaRows) & 1;
+        }
+
         public void ResetShift()
         {
             localOrigin = initialLocalOrigin;
+            rowParityOffset = 0;
         }
     }
 }

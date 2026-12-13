@@ -75,21 +75,11 @@ namespace HexBubble
 
             if (fall != null)
             {
-                fall.enabled = false;
+                fall.ResetForPool();
             }
 
-            // 重置刚体状态
-            if (view.Body != null)
-            {
-                view.Body.isKinematic = false;
-                view.Body.velocity = Vector3.zero;
-                if (!view.Body.isKinematic)
-                {
-                    view.Body.angularVelocity = Vector3.zero;
-                }
-                view.Body.useGravity = false;
-                view.Body.isKinematic = true;
-            }
+            // 重置刚体状态（含 ContinuousDynamic -> Discrete 复位）
+            view.ResetBodyToKinematic(true);
 
             // 重置碰撞体
             Collider col = view.GetComponent<Collider>();
@@ -111,6 +101,24 @@ namespace HexBubble
             view.transform.localScale = Vector3.one;
 
             return view;
+        }
+
+        /// <summary>
+        /// 重新给已存在的球（如等待队列中的球）应用颜色配置。
+        /// </summary>
+        public bool TryApplyColor(BallView view, int colorIndex)
+        {
+            if (view == null ||
+                colorIndex < 0 ||
+                colorConfig == null ||
+                colorIndex >= colorConfig.colors.Count)
+            {
+                return false;
+            }
+
+            Material mat = colorConfig.colors[colorIndex].material;
+            view.Initialize(colorIndex, mat);
+            return true;
         }
         private void SetLayerRecursively(GameObject obj, int layer)
         {
@@ -173,18 +181,25 @@ namespace HexBubble
             view.MarkReleased();
             view.ClearGridPosition();
 
-            // 重置刚体：入池的球统一冻结
-            if (view.Body != null)
+            ProjectileController proj =
+                view.GetComponent<ProjectileController>();
+
+            if (proj != null)
             {
-                view.Body.isKinematic = false;
-                view.Body.velocity = Vector3.zero;
-                if (!view.Body.isKinematic)
-                {
-                    view.Body.angularVelocity = Vector3.zero;
-                }
-                view.Body.useGravity = false;
-                view.Body.isKinematic = true;
+                proj.StopProjectile();
+                proj.enabled = false;
             }
+
+            BallFallController fall =
+                view.GetComponent<BallFallController>();
+
+            if (fall != null)
+            {
+                fall.ResetForPool();
+            }
+
+            // 重置刚体：入池的球统一冻结并恢复 Discrete 碰撞模式
+            view.ResetBodyToKinematic(true);
 
             view.gameObject.SetActive(false);
             view.transform.SetParent(inactiveRoot, false);

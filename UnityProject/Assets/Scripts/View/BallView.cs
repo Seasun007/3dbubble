@@ -46,6 +46,29 @@ namespace HexBubble
             IsReleased = true;
         }
 
+        /// <summary>
+        /// 统一将刚体安全复位为 Kinematic，切回 Discrete 碰撞检测并清除残余速度与插值。
+        /// </summary>
+        public void ResetBodyToKinematic(bool detectCollisions = true)
+        {
+            if (body == null)
+                body = GetComponent<Rigidbody>();
+
+            if (body == null)
+                return;
+
+            if (body.isKinematic)
+                body.isKinematic = false;
+
+            body.velocity = Vector3.zero;
+            body.angularVelocity = Vector3.zero;
+            body.useGravity = false;
+            body.collisionDetectionMode = CollisionDetectionMode.Discrete;
+            body.interpolation = RigidbodyInterpolation.None;
+            body.detectCollisions = detectCollisions;
+            body.isKinematic = true;
+        }
+
         private void OnDestroy()
         {
 

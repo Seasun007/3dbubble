@@ -18,10 +18,11 @@ namespace HexBubble
             new GridPosition(1, 0), new GridPosition(1, 1)
         };
 
-        public static void GetNeighbors(GridPosition position, List<GridPosition> results)
+        public static void GetNeighbors(GridPosition position, List<GridPosition> results, int parityOffset = 0)
         {
             results.Clear();
-            GridPosition[] offsets = (position.Row % 2 == 0) ? EvenRowOffsets : OddRowOffsets;
+            int parity = (position.Row + parityOffset) & 1;
+            GridPosition[] offsets = (parity == 0) ? EvenRowOffsets : OddRowOffsets;
             for (int i = 0; i < offsets.Length; i++)
                 results.Add(new GridPosition(position.Row + offsets[i].Row, position.Col + offsets[i].Col));
         }

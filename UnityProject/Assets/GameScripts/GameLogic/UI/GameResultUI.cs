@@ -2,7 +2,9 @@ using System;
 using UnityEngine;
 using UnityEngine.UI;
 using SimpleFramework;
+using Cysharp.Threading.Tasks;
 using HexBubble;
+using Launcher;
 
 namespace GameLogic
 {
@@ -31,24 +33,32 @@ namespace GameLogic
 	{
 		#region 脚本工具生成的代码
 
-		private RectTransform _rectMask;
+		private RectTransform _rectContent;
 		private RectTransform _rectPanel;
 		private Text _textTitle;
 		private Text _textDetail;
 		private Button _btnRetry;
+		private Button _btnNextLevel;
 
 		protected override void ScriptGenerator()
 		{
-			_rectMask = FindChildComponent<RectTransform>("m_rectMask");
-			_rectPanel = FindChildComponent<RectTransform>("m_rectMask/m_rectPanel");
-			_textTitle = FindChildComponent<Text>("m_rectMask/m_rectPanel/m_textTitle");
-			_textDetail = FindChildComponent<Text>("m_rectMask/m_rectPanel/m_textDetail");
-			_btnRetry = FindChildComponent<Button>("m_rectMask/m_rectPanel/m_btnRetry");
+			_rectContent = FindChildComponent<RectTransform>("m_rectContent");
+			_rectPanel = FindChildComponent<RectTransform>("m_rectContent/m_rectPanel");
+			_textTitle = FindChildComponent<Text>("m_rectContent/m_rectPanel/m_textTitle");
+			_textDetail = FindChildComponent<Text>("m_rectContent/m_rectPanel/m_textDetail");
+			_btnRetry = FindChildComponent<Button>("m_rectContent/m_rectPanel/m_btnRetry");
+			_btnNextLevel = FindChildComponent<Button>("m_rectContent/m_rectPanel/m_btnNextLevel");
 
 			if (_btnRetry != null)
 			{
 				_btnRetry.onClick.RemoveAllListeners();
 				_btnRetry.onClick.AddListener(OnClickRetryBtn);
+			}
+
+			if (_btnNextLevel != null)
+			{
+				_btnNextLevel.onClick.RemoveAllListeners();
+				_btnNextLevel.onClick.AddListener(OnClickNextLevelBtn);
 			}
 		}
 
@@ -72,19 +82,28 @@ namespace GameLogic
 
 		protected override void OnCreate()
 		{
+			ReadUserData();
+			Refresh();
+		}
+
+		protected override void OnRefresh()
+		{
+			ReadUserData();
+			Refresh();
+		}
+
+		private void ReadUserData()
+		{
 			// UserDatas[0] 允许传 BubbleGameSnapshot（装箱后是 struct）
 			if (UserDatas != null && UserDatas.Length > 0 && UserDatas[0] is BubbleGameSnapshot snap)
 			{
 				_snapshot = snap;
 				_hasSnapshot = true;
 			}
-
-			Refresh();
-		}
-
-		protected override void OnRefresh()
-		{
-			Refresh();
+			else
+			{
+				_hasSnapshot = false;
+			}
 		}
 
 		/// <summary>
@@ -125,11 +144,17 @@ namespace GameLogic
 			}
 
 			bool win = snap.Result == BubbleGameResult.Victory;
+			string levelText = LevelManager.FormatLevelTitle(LevelManager.GetActiveLevelNumber());
 
 			if (_textTitle != null)
 			{
-				_textTitle.text = win ? "通关" : "失败";
+				_textTitle.text = win ? $"{levelText} 通关" : $"{levelText} 失败";
 				_textTitle.color = win ? WinColor : LoseColor;
+			}
+
+			if (_btnNextLevel != null)
+			{
+				_btnNextLevel.gameObject.SetActive(win);
 			}
 
 			if (_textDetail != null)
@@ -145,10 +170,35 @@ namespace GameLogic
 
 		#region 事件回调
 
+		private void OnClickNextLevelBtn()
+		{
+			if (LoadingTransitionAnimator.IsTransitioning)
+				return;
+
+			if (_levelManager == null)
+				_levelManager = UnityEngine.Object.FindObjectOfType<LevelManager>();
+
+			if (_levelManager == null)
+			{
+				Debug.LogError("[GameResultUI] 找不到 LevelManager，无法进入下一关");
+				return;
+			}
+
+			Time.timeScale = 1f;
+			LevelManager mgr = _levelManager;
+
+			LoadingTransitionAnimator.RunTransitionAsync(async () =>
+			{
+				GameModule.UI.CloseUI<GameResultUI>();
+				mgr.LoadNextLevel();
+				await UniTask.Yield();
+			}, "正在进入下一关...").Forget();
+		}
+
 		private void OnClickRetryBtn()
 		{
-			// 先关掉自己，避免重开后结算窗口还挡着
-			GameModule.UI.CloseUI<GameResultUI>();
+			if (LoadingTransitionAnimator.IsTransitioning)
+				return;
 
 			if (_levelManager == null)
 				_levelManager = UnityEngine.Object.FindObjectOfType<LevelManager>();
@@ -159,7 +209,22 @@ namespace GameLogic
 				return;
 			}
 
-			_levelManager.RestartLevel();
+			// 重新挑战消耗 1 点体力；体力不足则直接弹出补充体力弹窗（与暂停页一致）
+			if (!StaminaSystem.TryConsume(StaminaSystem.CostPerGame))
+			{
+				GameModule.UI.ShowUIAsync<StaminaAddUI>();
+				return;
+			}
+
+			Time.timeScale = 1f;
+			LevelManager mgr = _levelManager;
+
+			LoadingTransitionAnimator.RunTransitionAsync(async () =>
+			{
+				GameModule.UI.CloseUI<GameResultUI>();
+				mgr.RestartLevel();
+				await UniTask.Yield();
+			}, "正在重新加载关卡...").Forget();
 		}
 
 		#endregion
