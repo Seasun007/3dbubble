@@ -109,6 +109,8 @@ namespace HexBubble
 
         public PropType ActiveProp => activeProp;
         public event System.Action<PropType> ActivePropChanged;
+        public event System.Action ShotFired;
+        public event System.Action QueueSwapped;
 
         private int remainingShots;
         private int activeLevelShotCount;
@@ -883,6 +885,7 @@ namespace HexBubble
             waitingBalls.Enqueue(mainBall);
 
             StartQueueAnimation();
+            QueueSwapped?.Invoke();
         }
 
         /// <summary>
@@ -1026,6 +1029,7 @@ namespace HexBubble
             // 锁定队列视觉。
             // 不移动备选球，主球位置保持空白。
             ready = false;
+            ShotFired?.Invoke();
 
             return true;
         }

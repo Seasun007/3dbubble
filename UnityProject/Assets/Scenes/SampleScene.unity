@@ -226,6 +226,8 @@ MonoBehaviour:
   markRenderer: {fileID: 190000033}
   launcher: {fileID: 847252854}
   grid: {fileID: 0}
+  attachSystem: {fileID: 0}
+  matchManager: {fileID: 0}
   sampleDistance: 0.05
   maxSamples: 9000
   minX: -10.35
@@ -573,6 +575,7 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   markMaterial: {fileID: 0}
+  additiveMaterial: {fileID: 0}
 --- !u!1 &206257540
 GameObject:
   m_ObjectHideFlags: 0
@@ -840,6 +843,8 @@ MonoBehaviour:
   gameFlow: {fileID: 190000012}
   bonusManager: {fileID: 190000002}
   minMatchCount: 3
+  dyeTargetScope: 0
+  pool: {fileID: 0}
 --- !u!1 &354408463
 GameObject:
   m_ObjectHideFlags: 0
@@ -1242,6 +1247,7 @@ MonoBehaviour:
   minX: -10.35
   maxX: 10.35
   maxWallBounceCount: 20
+  maxTravelDistance: 450
   initialShotCount: 20
   autoMatchLevelShotCount: 1
   autoShotDifficultyMultiplier: 1
@@ -1257,6 +1263,8 @@ MonoBehaviour:
   launchRecoilDistance: 0.16
   launchRecoilDuration: 0.15
   waitGridClearBeforeShoot: 1
+  rainbowColorCycleInterval: 0.45
+  homingSpeedMultiplier: 1.25
 --- !u!1 &851962795
 GameObject:
   m_ObjectHideFlags: 0
@@ -1989,7 +1997,7 @@ SpriteRenderer:
   m_FlipX: 0
   m_FlipY: 0
   m_DrawMode: 0
-  m_Size: {x: 1.15, y: 1.15}
+  m_Size: {x: 5.12, y: 5.12}
   m_AdaptiveModeThreshold: 0.5
   m_SpriteTileMode: 0
   m_WasSpriteAssigned: 1
@@ -2358,6 +2366,16 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   jsonFileName: Level_01
+  levelFilePrefix: Level_
+  startLevelNumber: 1
+  saveProgress: 1
+  autoGenerateWhenFileMissing: 1
+  fallbackWidth: 20
+  fallbackBaseHeight: 34
+  fallbackHeightStepPerLevel: 3
+  fallbackMaxHeight: 56
+  fallbackMinColors: 4
+  fallbackMaxColors: 6
   grid: {fileID: 1953323900}
   layout: {fileID: 1953323899}
   pool: {fileID: 1891079611}

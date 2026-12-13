@@ -23,18 +23,24 @@ namespace GameLogic
 		private GameObject _goRainbowCount;
 		private Text _textRainbowCount;
 		private GameObject _goRainbowAd;
+		private GameObject _goRainbowLock;
 		private Button _btnHoming;
 		private Image _imgHomingActive;
 		private GameObject _goHomingCount;
 		private Text _textHomingCount;
 		private GameObject _goHomingAd;
+		private GameObject _goHomingLock;
 		private Button _btnDye;
 		private Image _imgDyeActive;
 		private GameObject _goDyeCount;
 		private Text _textDyeCount;
 		private GameObject _goDyeAd;
+		private GameObject _goDyeLock;
 		private GameObject _goPropToast;
 		private Text _textPropToast;
+		private GameObject _goTutorialGuide;
+		private Text _textTutorialTip;
+		private RectTransform _rectTutorialPaw;
 
 		protected override void ScriptGenerator()
 		{
@@ -50,18 +56,24 @@ namespace GameLogic
 			_goRainbowCount = FindChild("m_rectContent/m_rectPropBar/m_btnRainbow/m_goRainbowCount").gameObject;
 			_textRainbowCount = FindChildComponent<Text>("m_rectContent/m_rectPropBar/m_btnRainbow/m_goRainbowCount/m_textRainbowCount");
 			_goRainbowAd = FindChild("m_rectContent/m_rectPropBar/m_btnRainbow/m_goRainbowAd").gameObject;
+			_goRainbowLock = FindChild("m_rectContent/m_rectPropBar/m_btnRainbow/m_goRainbowLock").gameObject;
 			_btnHoming = FindChildComponent<Button>("m_rectContent/m_rectPropBar/m_btnHoming");
 			_imgHomingActive = FindChildComponent<Image>("m_rectContent/m_rectPropBar/m_btnHoming/m_imgHomingActive");
 			_goHomingCount = FindChild("m_rectContent/m_rectPropBar/m_btnHoming/m_goHomingCount").gameObject;
 			_textHomingCount = FindChildComponent<Text>("m_rectContent/m_rectPropBar/m_btnHoming/m_goHomingCount/m_textHomingCount");
 			_goHomingAd = FindChild("m_rectContent/m_rectPropBar/m_btnHoming/m_goHomingAd").gameObject;
+			_goHomingLock = FindChild("m_rectContent/m_rectPropBar/m_btnHoming/m_goHomingLock").gameObject;
 			_btnDye = FindChildComponent<Button>("m_rectContent/m_rectPropBar/m_btnDye");
 			_imgDyeActive = FindChildComponent<Image>("m_rectContent/m_rectPropBar/m_btnDye/m_imgDyeActive");
 			_goDyeCount = FindChild("m_rectContent/m_rectPropBar/m_btnDye/m_goDyeCount").gameObject;
 			_textDyeCount = FindChildComponent<Text>("m_rectContent/m_rectPropBar/m_btnDye/m_goDyeCount/m_textDyeCount");
 			_goDyeAd = FindChild("m_rectContent/m_rectPropBar/m_btnDye/m_goDyeAd").gameObject;
+			_goDyeLock = FindChild("m_rectContent/m_rectPropBar/m_btnDye/m_goDyeLock").gameObject;
 			_goPropToast = FindChild("m_rectContent/m_rectPropBar/m_goPropToast").gameObject;
 			_textPropToast = FindChildComponent<Text>("m_rectContent/m_rectPropBar/m_goPropToast/m_textPropToast");
+			_goTutorialGuide = FindChild("m_rectContent/m_goTutorialGuide").gameObject;
+			_textTutorialTip = FindChildComponent<Text>("m_rectContent/m_goTutorialGuide/TipCard/m_textTutorialTip");
+			_rectTutorialPaw = FindChildComponent<RectTransform>("m_rectContent/m_goTutorialGuide/m_rectTutorialPaw");
 
 			_btnHomes.onClick.RemoveAllListeners();
 			_btnHomes.onClick.AddListener(OnClickHomesBtn);
@@ -80,6 +92,8 @@ namespace GameLogic
 		private HudTextDriver _hudDriver;
 		private BallLauncher _launcher;
 		private float _toastTimer;
+		private int _tutorialStep; // 0=无, 1=拖动瞄准发射, 2=点击切换颜色
+		private int _tutorialStep2Shots;
 
 		protected override void RegisterEvent()
 		{
@@ -104,6 +118,7 @@ namespace GameLogic
 
 			BindLauncherIfNeeded();
 			RefreshAllPropSlots();
+			EvaluateTutorialOrFeatureUnlock(LevelManager.GetActiveLevelNumber());
 
 			if (gameObject == null)
 				return;
@@ -141,6 +156,7 @@ namespace GameLogic
 			RefreshLevelText();
 			BindLauncherIfNeeded();
 			RefreshAllPropSlots();
+			EvaluateTutorialOrFeatureUnlock(LevelManager.GetActiveLevelNumber());
 		}
 
 		protected override void OnDestroy()
@@ -152,6 +168,8 @@ namespace GameLogic
 			if (_launcher != null)
 			{
 				_launcher.ActivePropChanged -= OnActivePropChanged;
+				_launcher.ShotFired -= OnLauncherShotFired;
+				_launcher.QueueSwapped -= OnLauncherQueueSwapped;
 				_launcher = null;
 			}
 		}
@@ -160,6 +178,8 @@ namespace GameLogic
 		{
 			if (_textLevel != null)
 				_textLevel.text = LevelManager.FormatLevelTitle(levelNumber);
+
+			EvaluateTutorialOrFeatureUnlock(levelNumber);
 		}
 
 		private void RefreshLevelText()
@@ -178,7 +198,69 @@ namespace GameLogic
 			{
 				_launcher.ActivePropChanged -= OnActivePropChanged;
 				_launcher.ActivePropChanged += OnActivePropChanged;
+				_launcher.ShotFired -= OnLauncherShotFired;
+				_launcher.ShotFired += OnLauncherShotFired;
+				_launcher.QueueSwapped -= OnLauncherQueueSwapped;
+				_launcher.QueueSwapped += OnLauncherQueueSwapped;
 			}
+		}
+
+		private void EvaluateTutorialOrFeatureUnlock(int levelNumber)
+		{
+			if (levelNumber == 1)
+			{
+				SetTutorialStep(1);
+				return;
+			}
+
+			SetTutorialStep(0);
+			NewFeatureUnlockUI.TryShowForLevel(levelNumber);
+		}
+
+		private void SetTutorialStep(int step)
+		{
+			_tutorialStep = step;
+			if (step == 2)
+				_tutorialStep2Shots = 0;
+
+			if (_goTutorialGuide != null)
+				_goTutorialGuide.SetActive(step > 0);
+
+			if (_textTutorialTip != null)
+			{
+				if (step == 1)
+					_textTutorialTip.text = "按住屏幕拖动瞄准，松手发射消除同色球！";
+				else if (step == 2)
+					_textTutorialTip.text = "点击发射球或备选球，可随时切换颜色！";
+			}
+		}
+
+		private void CompleteTutorial(string praiseToast = null)
+		{
+			SetTutorialStep(0);
+
+			if (!string.IsNullOrEmpty(praiseToast))
+				ShowPropToast(praiseToast, 2.8f);
+		}
+
+		private void OnLauncherShotFired()
+		{
+			if (_tutorialStep == 1)
+			{
+				SetTutorialStep(2);
+			}
+			else if (_tutorialStep == 2)
+			{
+				_tutorialStep2Shots++;
+				if (_tutorialStep2Shots >= 2)
+					CompleteTutorial("打断上方支撑，悬空球会一起滚落进篮得高分！");
+			}
+		}
+
+		private void OnLauncherQueueSwapped()
+		{
+			if (_tutorialStep == 2)
+				CompleteTutorial("太棒了！打断上方支撑，悬空球会一起滚落进篮得高分！");
 		}
 
 		private void TickPropUi(float unscaledDeltaTime)
@@ -196,6 +278,34 @@ namespace GameLogic
 				_toastTimer -= unscaledDeltaTime;
 				if (_toastTimer <= 0f && _goPropToast != null)
 					_goPropToast.SetActive(false);
+			}
+
+			UpdateTutorialPawAnimation();
+		}
+
+		private void UpdateTutorialPawAnimation()
+		{
+			if (_tutorialStep <= 0 || _rectTutorialPaw == null)
+				return;
+
+			float t = Time.unscaledTime;
+			if (_tutorialStep == 1)
+			{
+				// 第 1 步：熊爪在球场中下部做左右滑动瞄准示范
+				float x = Mathf.Sin(t * 2.4f) * 210f;
+				float y = -140f + Mathf.Abs(Mathf.Cos(t * 2.4f)) * 45f;
+				_rectTutorialPaw.anchoredPosition = new Vector2(x, y);
+				_rectTutorialPaw.localRotation = Quaternion.Euler(0f, 0f, -x * 0.06f);
+				_rectTutorialPaw.localScale = Vector3.one;
+			}
+			else if (_tutorialStep == 2)
+			{
+				// 第 2 步：熊爪指向底部发射球区域做上下轻点示范
+				float tap = Mathf.Abs(Mathf.Sin(t * 4.5f));
+				_rectTutorialPaw.anchoredPosition = new Vector2(68f, -520f + tap * 26f);
+				_rectTutorialPaw.localRotation = Quaternion.Euler(0f, 0f, 16f);
+				float s = Mathf.Lerp(0.92f, 1.04f, tap);
+				_rectTutorialPaw.localScale = new Vector3(s, s, 1f);
 			}
 		}
 
@@ -221,19 +331,37 @@ namespace GameLogic
 			BindLauncherIfNeeded();
 			PropType activeProp = _launcher != null ? _launcher.ActiveProp : PropType.None;
 
-			RefreshSinglePropSlot(PropType.Rainbow, activeProp, _imgRainbowActive, _goRainbowCount, _textRainbowCount, _goRainbowAd);
-			RefreshSinglePropSlot(PropType.Homing, activeProp, _imgHomingActive, _goHomingCount, _textHomingCount, _goHomingAd);
-			RefreshSinglePropSlot(PropType.Dye, activeProp, _imgDyeActive, _goDyeCount, _textDyeCount, _goDyeAd);
+			RefreshSinglePropSlot(PropType.Rainbow, activeProp, _btnRainbow, _imgRainbowActive, _goRainbowCount, _textRainbowCount, _goRainbowAd, _goRainbowLock);
+			RefreshSinglePropSlot(PropType.Homing, activeProp, _btnHoming, _imgHomingActive, _goHomingCount, _textHomingCount, _goHomingAd, _goHomingLock);
+			RefreshSinglePropSlot(PropType.Dye, activeProp, _btnDye, _imgDyeActive, _goDyeCount, _textDyeCount, _goDyeAd, _goDyeLock);
 		}
 
 		private static void RefreshSinglePropSlot(
 			PropType propType,
 			PropType activeProp,
+			Button slotButton,
 			Image activeHighlight,
 			GameObject countBadge,
 			Text countText,
-			GameObject adBadge)
+			GameObject adBadge,
+			GameObject lockBadge)
 		{
+			bool unlocked = PropSystem.IsUnlocked(propType);
+
+			if (slotButton != null && slotButton.targetGraphic != null)
+				slotButton.targetGraphic.color = unlocked ? Color.white : new Color(0.58f, 0.58f, 0.58f, 1f);
+
+			if (lockBadge != null)
+				lockBadge.SetActive(!unlocked);
+
+			if (!unlocked)
+			{
+				if (countBadge != null) countBadge.SetActive(false);
+				if (adBadge != null) adBadge.SetActive(false);
+				if (activeHighlight != null) activeHighlight.gameObject.SetActive(false);
+				return;
+			}
+
 			int count = PropSystem.GetCount(propType);
 			bool hasCount = count > 0;
 
@@ -254,6 +382,13 @@ namespace GameLogic
 		{
 			if (Time.timeScale <= 0f)
 				return;
+
+			// 未解锁道具：点击仅提示解锁关卡，不激活也不弹广告
+			if (!PropSystem.IsUnlocked(propType))
+			{
+				ShowPropToast($"第 {PropSystem.GetUnlockLevel(propType)} 关解锁【{PropSystem.GetDisplayName(propType)}】！");
+				return;
+			}
 
 			BindLauncherIfNeeded();
 
