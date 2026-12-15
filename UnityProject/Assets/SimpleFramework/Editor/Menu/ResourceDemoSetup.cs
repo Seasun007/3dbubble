@@ -18,7 +18,7 @@ namespace SimpleFramework.Editor
         private const string ResourceDemoUIPrefabPath = "Assets/AssetRaw/UI/ResourceDemoUI.prefab";
         internal const string DemoMainUIPrefabPath = "Assets/AssetRaw/UI/DemoMainUI.prefab";
 
-        [InitializeOnLoadMethod]
+        // 已关闭自动重生 Demo 资产；如需测试可通过菜单「SimpleFramework/示例与测试/一键生成或重置资源加载测试 Demo」手动触发
         private static void AutoEnsureDemoAssets()
         {
             EditorApplication.delayCall += () =>

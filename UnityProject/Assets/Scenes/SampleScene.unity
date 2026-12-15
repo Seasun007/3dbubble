@@ -492,6 +492,7 @@ MonoBehaviour:
   dangerDistance: 1
   enableDefeatCheck: 1
   clearToBonusDelay: 0.35
+  maxRevivesPerRun: 2
   scorePerBall: 5
   comboMultiplier: 1.1
   floatingScoreMultiplier: 1
@@ -1250,9 +1251,10 @@ MonoBehaviour:
   maxTravelDistance: 450
   initialShotCount: 20
   autoMatchLevelShotCount: 1
-  autoShotDifficultyMultiplier: 1
+  autoShotDifficultyMultiplier: 0.86
   minAutoShotCount: 10
-  extraAutoShotBuffer: 5
+  extraAutoShotBuffer: 2
+  lateLevelFullBoardColorChance: 0.22
   mainBallScale: 1
   backupBallScale: 0.5
   backupBallOffset: {x: 0.8, y: -0.5, z: 0}
@@ -2367,7 +2369,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   jsonFileName: Level_01
   levelFilePrefix: Level_
-  startLevelNumber: 1
+  startLevelNumber: 10
   saveProgress: 1
   autoGenerateWhenFileMissing: 1
   fallbackWidth: 20
@@ -2385,6 +2387,7 @@ MonoBehaviour:
   bonusManager: {fileID: 190000002}
   ballScale: 1
   spacingMultiplier: 1.01
+  referenceFrontRowCount: 53
 --- !u!1 &1891079610
 GameObject:
   m_ObjectHideFlags: 0

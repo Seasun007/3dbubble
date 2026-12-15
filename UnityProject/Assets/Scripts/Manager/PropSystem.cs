@@ -102,7 +102,8 @@ namespace HexBubble
         }
 
         /// <summary>
-        /// 判断道具是否已解锁：满足永久解锁记录、当前关卡已达到解锁关、或已通过签到/分享等途径持有数量时均视为已解锁。
+        /// 判断道具是否已解锁：仅当已有永久解锁记录、或当前关卡已达到该道具的解锁关卡时才解锁。
+        /// 在未解锁前通过签到/分享/小程序等提前领取的数量会安全保留，到达对应关卡解锁后自动可用。
         /// </summary>
         public static bool IsUnlocked(PropType type)
         {
@@ -113,7 +114,7 @@ namespace HexBubble
             if (PlayerPrefs.GetInt(PrefsUnlockPrefix + idx, 0) == 1)
                 return true;
 
-            if (LevelManager.GetActiveLevelNumber() >= GetUnlockLevel(type) || GetCount(type) > 0)
+            if (LevelManager.GetActiveLevelNumber() >= GetUnlockLevel(type))
             {
                 PlayerPrefs.SetInt(PrefsUnlockPrefix + idx, 1);
                 PlayerPrefs.Save();

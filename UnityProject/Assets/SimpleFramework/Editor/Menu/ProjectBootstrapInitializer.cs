@@ -31,8 +31,7 @@ namespace SimpleFramework.Editor
                     return;
                 }
                 if (AssetDatabase.LoadAssetAtPath<FrameworkSettings>(FrameworkSettingsPath) == null ||
-                    AssetDatabase.LoadAssetAtPath<SDKConfig>(SDKConfigAssetPath) == null ||
-                    AssetDatabase.LoadAssetAtPath<GameObject>(DemoMainUIPrefabPath) == null)
+                    AssetDatabase.LoadAssetAtPath<SDKConfig>(SDKConfigAssetPath) == null)
                 {
                     InitializeProjectInteractive();
                 }

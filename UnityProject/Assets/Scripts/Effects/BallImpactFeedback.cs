@@ -126,6 +126,7 @@ namespace HexBubble
             float gridSpacing)
         {
             AddShake(0.055f, 0.14f);
+            GameAudioManager.PlayAttach();
 
             if (attachedBall != null && attachedBall.HasGridPosition && grid != null)
             {
@@ -187,6 +188,7 @@ namespace HexBubble
 
             float hitstop = Mathf.Lerp(0.024f, 0.046f, comboFactor);
             TriggerHitstop(hitstop);
+            GameAudioManager.PlayMatchPop(matchedCount);
 
             // 消除瞬间会有掉落球在剩余球阵表面滚落，不再对周围剩余球做位置/缩放震波，避免干扰掉落轨。
         }

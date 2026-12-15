@@ -84,6 +84,7 @@ namespace HexBubble
                 baseLocalScale = baseLocalScale == Vector3.zero ? transform.localScale : baseLocalScale;
                 punchTimer = punchDuration;
                 hitCooldown = 0.06f;
+                GameAudioManager.PlayPegHit();
             }
         }
     }

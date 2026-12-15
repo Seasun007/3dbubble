@@ -91,6 +91,8 @@ namespace HexBubble
             }
 
             BallCollected?.Invoke(ball.transform.position);
+            if (!isBonus)
+                GameAudioManager.PlayBasketScore();
 
             if (bounceFeedback != null)
             {

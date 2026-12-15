@@ -57,6 +57,10 @@ namespace HexBubble
         [SerializeField, Min(1f)]
         private float spacingMultiplier = 1.01f;
 
+        [Tooltip("场景前排对齐基准行数（与原 53 行关卡前排位置保持一致；行数少于该值时自动前移对齐到同一前排射击线）")]
+        [SerializeField, Min(1)]
+        private int referenceFrontRowCount = 53;
+
         /// <summary>当前关数（从 1 开始，一直递增）。</summary>
         public int CurrentLevelNumber { get; private set; } = 1;
 
@@ -282,6 +286,16 @@ namespace HexBubble
 
             float spacing = ballScale * spacingMultiplier;
             layout.SetSpacing(spacing);
+
+            // 短关卡自动前移对齐到基准前排射击线，保证 18/24/28/32/53 行关卡的前排距离完全一致
+            int alignForwardRows = referenceFrontRowCount - data.height;
+            if (alignForwardRows > 0)
+            {
+                Vector3 alignedOrigin = layout.LocalOrigin;
+                alignedOrigin.y -= alignForwardRows * layout.VerticalSpacing;
+                layout.SetLocalOrigin(alignedOrigin);
+                grid.SyncTargetOriginToLayout();
+            }
 
             for (int r = 0; r < data.height; r++)
             {

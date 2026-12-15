@@ -67,6 +67,7 @@ namespace GameLogic
 
 		protected override void OnCreate()
 		{
+			GameAudioManager.PlayPopupOpen();
 			RefreshInfo();
 		}
 
@@ -111,11 +112,13 @@ namespace GameLogic
 
 		private void OnClickCloseBtn()
 		{
+			GameAudioManager.PlayPopupClose();
 			Close();
 		}
 
 		private void OnClickCancelBtn()
 		{
+			GameAudioManager.PlayPopupClose();
 			Close();
 		}
 
@@ -128,6 +131,7 @@ namespace GameLogic
 					if (rewarded)
 					{
 						StaminaSystem.AddStamina(1, allowExceedMax: true);
+						GameAudioManager.PlayReward();
 						Close();
 					}
 				});
@@ -136,6 +140,7 @@ namespace GameLogic
 
 			// 本地未接广告 SDK 时直接发放 +1 体力方便测试
 			StaminaSystem.AddStamina(1, allowExceedMax: true);
+			GameAudioManager.PlayReward();
 			Close();
 		}
 

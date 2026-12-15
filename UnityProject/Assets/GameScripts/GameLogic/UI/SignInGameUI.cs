@@ -80,6 +80,7 @@ namespace GameLogic
 
 		protected override void OnCreate()
 		{
+			GameAudioManager.PlayPopupOpen();
 			RefreshView();
 		}
 
@@ -194,6 +195,7 @@ namespace GameLogic
 			PlayerPrefs.SetInt(PrefsClaimedDaysKey, dayToClaim);
 			PlayerPrefs.SetString(PrefsLastClaimDateKey, DateTime.Now.ToString("yyyy-MM-dd"));
 			PlayerPrefs.Save();
+			GameAudioManager.PlayReward();
 
 			RefreshView();
 		}
@@ -204,6 +206,7 @@ namespace GameLogic
 
 		private void OnClickCloseBtn()
 		{
+			GameAudioManager.PlayPopupClose();
 			Close();
 		}
 

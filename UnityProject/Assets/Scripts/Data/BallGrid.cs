@@ -93,6 +93,13 @@ namespace HexBubble
             NormalBallCount = 0;
         }
 
+        /// <summary>同步内部目标原点到当前 HexGridLayout 原点（用于短关卡加载前对齐前排线）。</summary>
+        public void SyncTargetOriginToLayout()
+        {
+            if (layout != null)
+                targetLocalOrigin = layout.LocalOrigin;
+        }
+
         public bool IsInside(GridPosition pos)
         {
             return pos.Row >= 0 &&

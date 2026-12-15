@@ -49,14 +49,17 @@ namespace HexBubble
         [Tooltip("开启后，在关卡加载时根据当前球阵普通球数与连通簇自动匹配可发射球数（若 JSON 中显式填了 shotCount > 0 则优先用 JSON）")]
         [SerializeField] private bool autoMatchLevelShotCount = true;
 
-        [Tooltip("自动弹药松紧倍率（<1 更极限，>1 更宽裕）")]
-        [SerializeField, Range(0.4f, 2.0f)] private float autoShotDifficultyMultiplier = 1.0f;
+        [Tooltip("自动弹药松紧倍率（<1 更极限，>1 更宽裕；路线 A 默认 0.86 精准卡在差 3~5 发复活黄金区间）")]
+        [SerializeField, Range(0.4f, 2.0f)] private float autoShotDifficultyMultiplier = 0.86f;
 
         [Tooltip("自动计算的最少发射球保底数")]
         [SerializeField, Min(1)] private int minAutoShotCount = 10;
 
         [Tooltip("额外预留容错发射球数")]
-        [SerializeField, Min(0)] private int extraAutoShotBuffer = 5;
+        [SerializeField, Min(0)] private int extraAutoShotBuffer = 2;
+
+        [Tooltip("第 2 关起从全盘剩余颜色抽球的概率（不再 100% 只送前排最好打的颜色，提升策略感与道具价值）")]
+        [SerializeField, Range(0f, 0.5f)] private float lateLevelFullBoardColorChance = 0.22f;
 
         [Header("Queue Visual Settings")]
         [Tooltip("主球的缩放大小")]
@@ -114,6 +117,7 @@ namespace HexBubble
 
         private int remainingShots;
         private int activeLevelShotCount;
+        private float activeAssistColorExponent = 1f;
         private bool ready = true;
         private bool isAnimatingQueue;
         private bool queueInitialized;
@@ -324,6 +328,7 @@ namespace HexBubble
                 fx.SetLauncherPropAura(activeProp, mainBall.transform.position, GetProjectileCollisionRadius(), auraCol);
             }
 
+            GameAudioManager.PlayPropActivate();
             ActivePropChanged?.Invoke(activeProp);
             return true;
         }
@@ -516,26 +521,43 @@ namespace HexBubble
                     pool.Release(oldBall);
             }
 
+            int activeLevel = LevelManager.GetActiveLevelNumber();
+            int assistBonusShots = LevelAssistSystem.GetExtraBonusShots(activeLevel);
+            activeAssistColorExponent = LevelAssistSystem.GetDominantColorExponent(activeLevel);
+
             if (jsonShotCount > 0)
             {
                 activeLevelShotCount = jsonShotCount;
             }
             else if (autoMatchLevelShotCount && grid != null)
             {
+                // 第 1 关保持温和新手体验；第 2 关起（无连败保护时）整体收紧至卡点挑战节奏，提升道具与复活转化
+                float levelMult = autoShotDifficultyMultiplier;
+                if (activeLevel == 1)
+                    levelMult *= 1.15f;
+                else if (assistBonusShots == 0)
+                    levelMult *= 0.92f;
+
                 activeLevelShotCount = LevelShotCalculator.EstimateFromGrid(
                     grid,
-                    autoShotDifficultyMultiplier,
+                    levelMult,
                     minAutoShotCount,
                     extraAutoShotBuffer,
                     out int normalCount,
                     out int clusterCount);
 
                 Debug.Log(
-                    $"[BallLauncher] 自动匹配关卡发射球数={activeLevelShotCount}（普通球={normalCount}，同色连通簇={clusterCount}）");
+                    $"[BallLauncher] 自动匹配关卡发射球数={activeLevelShotCount}（普通球={normalCount}，同色连通簇={clusterCount}，倍率={levelMult:F2}）");
             }
             else
             {
                 activeLevelShotCount = Mathf.Max(1, initialShotCount);
+            }
+
+            if (assistBonusShots > 0)
+            {
+                activeLevelShotCount += assistBonusShots;
+                Debug.Log($"[BallLauncher] 触发第{activeLevel}关防流失暗保护：额外 +{assistBonusShots} 发（总弹药={activeLevelShotCount}），优势色权重幂次={activeAssistColorExponent:F2}");
             }
 
             remainingShots = activeLevelShotCount;
@@ -546,6 +568,26 @@ namespace HexBubble
                 SpawnBallToQueue();
 
             UpdateQueueVisuals();
+        }
+
+        /// <summary>
+        /// 弹药耗尽后通过观看激励广告复活续命：立刻补充指定发数并重新填满待发队列。
+        /// </summary>
+        public void AddExtraShotsAndResume(int extraShots)
+        {
+            int add = Mathf.Max(1, extraShots);
+            remainingShots += add;
+            activeLevelShotCount += add;
+            InvalidateColorCache();
+
+            int desiredCount = Mathf.Min(2, remainingShots);
+            while (waitingBalls.Count < desiredCount)
+                SpawnBallToQueue();
+
+            isAnimatingQueue = false;
+            ready = true;
+            UpdateQueueVisuals();
+            Debug.Log($"[BallLauncher] 复活续命补充 +{add} 发，当前剩余弹药={remainingShots}");
         }
 
         private void SpawnBallToQueue()
@@ -591,6 +633,18 @@ namespace HexBubble
             if (!useWeightedColor || grid == null)
                 return Random.Range(0, Mathf.Max(1, totalColors));
 
+            // 第 2 关起且未处于强力暗保护时，按一定概率从全盘剩余颜色中抽取，增加换球/反弹/道具博弈感
+            if (prioritizeExposedFrontColors &&
+                lateLevelFullBoardColorChance > 0f &&
+                activeAssistColorExponent <= 1.01f &&
+                LevelManager.GetActiveLevelNumber() >= 2 &&
+                Random.value < lateLevelFullBoardColorChance)
+            {
+                int fullBoardColor = PickRandomRemainingBoardColor();
+                if (fullBoardColor >= 0)
+                    return fullBoardColor;
+            }
+
             RefreshColorCache();
 
             if (colorKeys.Count == 0)
@@ -619,13 +673,36 @@ namespace HexBubble
             return colorKeys[colorKeys.Count - 1];
         }
 
+        private int PickRandomRemainingBoardColor()
+        {
+            if (grid == null)
+                return -1;
+
+            List<int> boardColors = new List<int>(6);
+            for (int r = 0; r < grid.RowCount; r++)
+            {
+                for (int c = 0; c < grid.ColumnCount; c++)
+                {
+                    BallView b = grid.GetBall(new GridPosition(r, c));
+                    if (b != null && b.ColorType >= 0 && !boardColors.Contains(b.ColorType))
+                        boardColors.Add(b.ColorType);
+                }
+            }
+
+            return boardColors.Count > 0 ? boardColors[Random.Range(0, boardColors.Count)] : -1;
+        }
+
         /// <summary>
         /// 剩余数量越多权重越高，但保留一个最小值，
         /// 让只剩一两个的稀有颜色也有机会被抽到。
         /// </summary>
         private float GetWeight(int remaining)
         {
-            return Mathf.Max(minColorWeight, remaining);
+            float baseWeight = Mathf.Max(minColorWeight, remaining);
+            if (activeAssistColorExponent > 1.01f && baseWeight > 1f)
+                return Mathf.Pow(baseWeight, activeAssistColorExponent);
+
+            return baseWeight;
         }
 
         /// <summary>
@@ -885,6 +962,7 @@ namespace HexBubble
             waitingBalls.Enqueue(mainBall);
 
             StartQueueAnimation();
+            GameAudioManager.PlaySwap();
             QueueSwapped?.Invoke();
         }
 
@@ -1071,6 +1149,7 @@ namespace HexBubble
             );
 
             BallImpactFeedback.Get().PlayLaunchFeedback();
+            GameAudioManager.PlayShoot();
         }
 
         private void ResetMuzzleRecoil()

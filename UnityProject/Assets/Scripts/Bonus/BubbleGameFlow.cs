@@ -9,6 +9,7 @@ namespace HexBubble
         Playing = 0,
         BonusRound = 1,
         Settled = 2,
+        WaitingRevive = 3,
     }
 
     public enum BubbleGameResult
@@ -56,6 +57,18 @@ namespace HexBubble
         {
             IsInMainMenu = false;
         }
+
+        [Header("复活续命")]
+        [Tooltip("每局弹药耗尽时最多允许看广告复活 +5 发的次数")]
+        [SerializeField, Range(0, 5)] private int maxRevivesPerRun = 2;
+
+        private int revivesUsedThisRun;
+
+        /// <summary>本局剩余可复活次数。</summary>
+        public int RemainingReviveChances => Mathf.Max(0, maxRevivesPerRun - revivesUsedThisRun);
+
+        /// <summary>弹药耗尽且本局还有复活次数时触发，参数为当前剩余普通球数。</summary>
+        public event Action<int> ReviveRequested;
 
         public BubbleGameState State { get; private set; } = BubbleGameState.Playing;
         public BubbleGameResult Result { get; private set; } = BubbleGameResult.None;
@@ -203,6 +216,36 @@ namespace HexBubble
                 return;
 
             if (detachManager != null && detachManager.HasActiveFalls)
+                return;
+
+            // 若本局还有复活次数且有 UI 监听者，先弹出「看广告 +5 发复活」窗，玩家放弃再判失败
+            if (revivesUsedThisRun < maxRevivesPerRun && ReviveRequested != null)
+            {
+                SetState(BubbleGameState.WaitingRevive);
+                ReviveRequested.Invoke(grid.NormalBallCount);
+                return;
+            }
+
+            Settle(BubbleGameResult.Defeat);
+        }
+
+        /// <summary>玩家看完激励广告确认复活：补充弹药并恢复 Playing。</summary>
+        public void CompleteRevive(int extraShots = 5)
+        {
+            if (State != BubbleGameState.WaitingRevive)
+                return;
+
+            revivesUsedThisRun++;
+            if (launcher != null)
+                launcher.AddExtraShotsAndResume(extraShots);
+
+            SetState(BubbleGameState.Playing);
+        }
+
+        /// <summary>玩家放弃复活：立即进入失败结算。</summary>
+        public void DeclineRevive()
+        {
+            if (State != BubbleGameState.WaitingRevive)
                 return;
 
             Settle(BubbleGameResult.Defeat);
@@ -362,6 +405,11 @@ namespace HexBubble
 
             // 先写 Result 再发 StateChanged，确保监听者在回调中读到的是最终胜负结果
             Result = result;
+            if (result == BubbleGameResult.Victory)
+                LevelAssistSystem.RecordVictory(LevelManager.GetActiveLevelNumber());
+            else if (result == BubbleGameResult.Defeat)
+                LevelAssistSystem.RecordFailure(LevelManager.GetActiveLevelNumber());
+
             SetState(BubbleGameState.Settled);
 
             var snapshot = new BubbleGameSnapshot
@@ -428,6 +476,7 @@ namespace HexBubble
             BonusCollected = 0;
 
             bonusTriggered = false;
+            revivesUsedThisRun = 0;
 
             // 重开后球阵会被清空再重新摆，必须重新等待「有球」才恢复判定，
             // 否则清空瞬间会立刻被判成胜利。

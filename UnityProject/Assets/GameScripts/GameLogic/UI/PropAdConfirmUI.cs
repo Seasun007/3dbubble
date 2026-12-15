@@ -49,6 +49,7 @@ namespace GameLogic
 
 		protected override void OnCreate()
 		{
+			GameAudioManager.PlayPopupOpen();
 			ReadUserData();
 			RefreshContent();
 		}
@@ -101,6 +102,7 @@ namespace GameLogic
 			{
 				if (rewarded)
 				{
+					GameAudioManager.PlayReward();
 					PropSystem.NotifyMessage(targetProp, $"观看广告成功，获得【{PropSystem.GetDisplayName(targetProp)}】+1");
 				}
 				else
@@ -112,6 +114,7 @@ namespace GameLogic
 
 		private void OnClickAdCancelBtn()
 		{
+			GameAudioManager.PlayPopupClose();
 			Close();
 		}
 

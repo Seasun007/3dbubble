@@ -22,6 +22,11 @@ namespace GameLogic
 		private Button _btnqiandao;
 		private Button _btnTiadd;
 		private UIStaminaView _staminaView;
+		private RectTransform _rectStamina;
+		private RectTransform _rectSettings;
+		private float _baseStaminaY;
+		private float _baseSettingsY;
+		private bool _hasCachedTopSafeBase;
 		private bool _isStartingGame;
 
 		protected override void ScriptGenerator()
@@ -36,6 +41,14 @@ namespace GameLogic
 			_btnqiandao = FindChildComponent<Button>("qiandao/m_btnqiandao");
 			_btnTiadd = FindChildComponent<Button>("Tl/m_btnTiadd");
 			_staminaView = FindChildComponent<UIStaminaView>("Tl");
+			_rectStamina = FindChildComponent<RectTransform>("Tl");
+			_rectSettings = FindChildComponent<RectTransform>("m_btnSettings");
+			if (!_hasCachedTopSafeBase)
+			{
+				_hasCachedTopSafeBase = true;
+				if (_rectStamina != null) _baseStaminaY = _rectStamina.anchoredPosition.y;
+				if (_rectSettings != null) _baseSettingsY = _rectSettings.anchoredPosition.y;
+			}
 			_btnOpenGame.onClick.RemoveAllListeners();
 			_btnOpenGame.onClick.AddListener(OnClickOpenGameBtn);
 			_btnExitGame.onClick.RemoveAllListeners();
@@ -69,6 +82,9 @@ namespace GameLogic
 		{
 			BubbleGameFlow.IsInMainMenu = true;
 			_isStartingGame = false;
+			ApplyMainMenuSafeArea();
+			GameAudioManager.StopAllSfx();
+			GameAudioManager.PlayMainMenuBgm();
 			RefreshLevelText();
 			_staminaView?.RefreshDisplay();
 		}
@@ -77,8 +93,32 @@ namespace GameLogic
 		{
 			BubbleGameFlow.IsInMainMenu = true;
 			_isStartingGame = false;
+			ApplyMainMenuSafeArea();
+			GameAudioManager.StopAllSfx();
+			GameAudioManager.PlayMainMenuBgm();
 			RefreshLevelText();
 			_staminaView?.RefreshDisplay();
+		}
+
+		private void ApplyMainMenuSafeArea()
+		{
+			// 避让刘海屏与微信右上角胶囊（背景 RawImage 不受影响，仍铺满全屏无黑边）
+			ApplySafeArea(_rectContent);
+			float topInset = _rectContent != null ? Mathf.Max(0f, -_rectContent.offsetMax.y) : 0f;
+
+			if (_rectStamina != null)
+			{
+				Vector2 p = _rectStamina.anchoredPosition;
+				p.y = _baseStaminaY - topInset;
+				_rectStamina.anchoredPosition = p;
+			}
+
+			if (_rectSettings != null)
+			{
+				Vector2 p = _rectSettings.anchoredPosition;
+				p.y = _baseSettingsY - topInset;
+				_rectSettings.anchoredPosition = p;
+			}
 		}
 
 		protected override void OnDestroy()
@@ -126,10 +166,12 @@ namespace GameLogic
 			// 扣除 1 点体力，不足则播放抖动提示并拦截进入
 			if (!StaminaSystem.TryConsume(StaminaSystem.CostPerGame))
 			{
+				GameAudioManager.PlayError();
 				_staminaView?.PlayInsufficientFeedback();
 				return;
 			}
 
+			GameAudioManager.PlayButtonClick();
 			StartGameWithStaminaAnimAsync(levelManager).Forget();
 		}
 
@@ -164,26 +206,32 @@ namespace GameLogic
 		}
 		private void OnClickExitGameBtn()
 		{
+			GameAudioManager.PlayButtonClick();
 			Application.Quit();
 		}
 		private void OnClickSettingsBtn()
 		{
+			GameAudioManager.PlayButtonClick();
 			GameModule.UI.ShowUIAsync<SettingsGameUI>();
 		}
 		private void OnClickxiaochenxuBtn()
 		{
+			GameAudioManager.PlayButtonClick();
 			GameModule.UI.ShowUI<XiaochenxuGameUI>(); 
 		}
 		private void OnClickfengxingBtn()
 		{
+			GameAudioManager.PlayButtonClick();
 			GameModule.UI.ShowUIAsync<ShareGameUI>();
 		}
 		private void OnClickqiandaoBtn()
 		{
+			GameAudioManager.PlayButtonClick();
 			GameModule.UI.ShowUIAsync<SignInGameUI>();
 		}
 		private void OnClickTiaddBtn()
 		{
+			GameAudioManager.PlayButtonClick();
 			GameModule.UI.ShowUIAsync<StaminaAddUI>();
 		}
 		#endregion

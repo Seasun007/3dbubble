@@ -435,6 +435,7 @@ namespace HexBubble
                 new Color(1f, 0.84f, 0.28f, 1f),
                 0.38f * Mathf.Max(0.1f, Mathf.Abs(ball.transform.localScale.x))
             );
+            GameAudioManager.PlayBonusRelease();
 
             return true;
         }
@@ -536,6 +537,7 @@ namespace HexBubble
 
             CollectedCount++;
             CollectedScore += scorePerBonusBall;
+            GameAudioManager.PlayBonusCollect(CollectedCount);
         }
 
         /// <summary>这个球是不是奖励球。</summary>

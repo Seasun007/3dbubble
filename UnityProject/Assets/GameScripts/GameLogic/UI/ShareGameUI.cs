@@ -57,6 +57,7 @@ namespace GameLogic
 
 		protected override void OnCreate()
 		{
+			GameAudioManager.PlayPopupOpen();
 			RefreshView();
 		}
 
@@ -98,6 +99,7 @@ namespace GameLogic
 			StaminaSystem.AddStamina(1, allowExceedMax: true);
 			PropSystem.AddCount(PropType.Rainbow, 1);
 			PropSystem.AddCount(PropType.Homing, 1);
+			GameAudioManager.PlayReward();
 
 			RefreshView();
 		}
@@ -108,6 +110,7 @@ namespace GameLogic
 
 		private void OnClickCloseBtn()
 		{
+			GameAudioManager.PlayPopupClose();
 			Close();
 		}
 

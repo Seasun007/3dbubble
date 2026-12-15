@@ -69,6 +69,7 @@ namespace GameLogic
 
 		protected override void OnCreate()
 		{
+			GameAudioManager.PlayPopupOpen();
 			RefreshRewardButtons();
 		}
 
@@ -112,6 +113,7 @@ namespace GameLogic
 
 			StaminaSystem.AddStamina(2, allowExceedMax: true);
 			PropSystem.AddCount(PropType.Rainbow, 1);
+			GameAudioManager.PlayReward();
 
 			RefreshRewardButtons();
 			Debug.Log("[XiaochenxuGameUI] 已领取「添加小程序」奖励：体力 +2、彩虹球 +1");
@@ -128,6 +130,7 @@ namespace GameLogic
 			StaminaSystem.AddStamina(2, allowExceedMax: true);
 			PropSystem.AddCount(PropType.Homing, 1);
 			PropSystem.AddCount(PropType.Dye, 1);
+			GameAudioManager.PlayReward();
 
 			RefreshRewardButtons();
 			Debug.Log("[XiaochenxuGameUI] 已领取「添加桌面」奖励：体力 +2、追踪球 +1、染色球 +1");
@@ -139,6 +142,7 @@ namespace GameLogic
 
 		private void OnClickCloseBtn()
 		{
+			GameAudioManager.PlayPopupClose();
 			Close();
 		}
 

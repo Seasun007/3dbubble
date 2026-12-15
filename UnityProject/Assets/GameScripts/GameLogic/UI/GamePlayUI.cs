@@ -91,7 +91,9 @@ namespace GameLogic
 
 		private HudTextDriver _hudDriver;
 		private BallLauncher _launcher;
+		private BubbleGameFlow _flow;
 		private float _toastTimer;
+		private bool _lowAmmoHintShownThisLevel;
 		private int _tutorialStep; // 0=无, 1=拖动瞄准发射, 2=点击切换颜色
 		private int _tutorialStep2Shots;
 
@@ -110,6 +112,9 @@ namespace GameLogic
 		protected override void OnCreate()
 		{
 			BubbleGameFlow.IsInMainMenu = false;
+			_lowAmmoHintShownThisLevel = false;
+			ApplySafeArea(_rectContent);
+			GameAudioManager.PlayGameplayBgm();
 			EnsureLevelTextOutline();
 			RefreshLevelText();
 
@@ -134,7 +139,6 @@ namespace GameLogic
 		{
 			ApplyTextOutline(_textLevel);
 			ApplyTextOutline(_textScore);
-			ApplyTextOutline(_textBalls);
 		}
 
 		private static void ApplyTextOutline(Text target)
@@ -153,6 +157,9 @@ namespace GameLogic
 		protected override void OnRefresh()
 		{
 			BubbleGameFlow.IsInMainMenu = false;
+			_lowAmmoHintShownThisLevel = false;
+			ApplySafeArea(_rectContent);
+			GameAudioManager.PlayGameplayBgm();
 			RefreshLevelText();
 			BindLauncherIfNeeded();
 			RefreshAllPropSlots();
@@ -176,6 +183,7 @@ namespace GameLogic
 
 		private void OnLevelChanged(int levelNumber)
 		{
+			_lowAmmoHintShownThisLevel = false;
 			if (_textLevel != null)
 				_textLevel.text = LevelManager.FormatLevelTitle(levelNumber);
 
@@ -253,14 +261,14 @@ namespace GameLogic
 			{
 				_tutorialStep2Shots++;
 				if (_tutorialStep2Shots >= 2)
-					CompleteTutorial("打断上方支撑，悬空球会一起滚落进篮得高分！");
+					CompleteTutorial("打断上方支撑，悬空球会一起滚落清空！");
 			}
 		}
 
 		private void OnLauncherQueueSwapped()
 		{
 			if (_tutorialStep == 2)
-				CompleteTutorial("太棒了！打断上方支撑，悬空球会一起滚落进篮得高分！");
+				CompleteTutorial("太棒了！打断上方支撑，悬空球会一起滚落清空！");
 		}
 
 		private void TickPropUi(float unscaledDeltaTime)
@@ -268,10 +276,21 @@ namespace GameLogic
 			if (_launcher == null)
 				BindLauncherIfNeeded();
 
+			if (_flow == null)
+				_flow = UnityEngine.Object.FindObjectOfType<BubbleGameFlow>();
+
 			PropType activeProp = _launcher != null ? _launcher.ActiveProp : PropType.None;
-			UpdateSlotPulse(_btnRainbow, activeProp == PropType.Rainbow);
-			UpdateSlotPulse(_btnHoming, activeProp == PropType.Homing);
-			UpdateSlotPulse(_btnDye, activeProp == PropType.Dye);
+			PropType recommendedProp = ResolveLowAmmoRecommendedProp(activeProp);
+
+			UpdateSlotPulse(_btnRainbow, activeProp == PropType.Rainbow || recommendedProp == PropType.Rainbow);
+			UpdateSlotPulse(_btnHoming, activeProp == PropType.Homing || recommendedProp == PropType.Homing);
+			UpdateSlotPulse(_btnDye, activeProp == PropType.Dye || recommendedProp == PropType.Dye);
+
+			if (recommendedProp != PropType.None && !_lowAmmoHintShownThisLevel)
+			{
+				_lowAmmoHintShownThisLevel = true;
+				ShowPropToast($"弹药紧张！试试【{PropSystem.GetDisplayName(recommendedProp)}】快速破局", 2.6f);
+			}
 
 			if (_toastTimer > 0f)
 			{
@@ -281,6 +300,27 @@ namespace GameLogic
 			}
 
 			UpdateTutorialPawAnimation();
+		}
+
+		private PropType ResolveLowAmmoRecommendedProp(PropType activeProp)
+		{
+			if (activeProp != PropType.None || _launcher == null || _flow == null)
+				return PropType.None;
+
+			if (_flow.State != BubbleGameState.Playing || _launcher.RemainingShots > 8 || _launcher.RemainingShots <= 0)
+				return PropType.None;
+
+			// 残局球少优先推荐追踪球精准收尾；中盘球多优先推荐染色球清大片；否则推荐彩虹球
+			if (_flow.RemainingBalls <= 40 && PropSystem.IsUnlocked(PropType.Homing))
+				return PropType.Homing;
+			if (PropSystem.IsUnlocked(PropType.Dye))
+				return PropType.Dye;
+			if (PropSystem.IsUnlocked(PropType.Homing))
+				return PropType.Homing;
+			if (PropSystem.IsUnlocked(PropType.Rainbow))
+				return PropType.Rainbow;
+
+			return PropType.None;
 		}
 
 		private void UpdateTutorialPawAnimation()
@@ -386,6 +426,7 @@ namespace GameLogic
 			// 未解锁道具：点击仅提示解锁关卡，不激活也不弹广告
 			if (!PropSystem.IsUnlocked(propType))
 			{
+				GameAudioManager.PlayError();
 				ShowPropToast($"第 {PropSystem.GetUnlockLevel(propType)} 关解锁【{PropSystem.GetDisplayName(propType)}】！");
 				return;
 			}
@@ -395,6 +436,7 @@ namespace GameLogic
 			// 再次点击已激活的道具：取消选择并返还次数（放在 count <= 0 判断前，防止最后一颗取消时误弹广告窗）
 			if (_launcher != null && _launcher.ActiveProp == propType)
 			{
+				GameAudioManager.PlayPopupClose();
 				_launcher.ClearActiveProp(refundIfArmed: true);
 				ShowPropToast($"已取消【{PropSystem.GetDisplayName(propType)}】，次数已返还");
 				return;
@@ -403,18 +445,21 @@ namespace GameLogic
 			int count = PropSystem.GetCount(propType);
 			if (count <= 0)
 			{
+				GameAudioManager.PlayButtonClick();
 				GameModule.UI.ShowUIAsync<PropAdConfirmUI>(propType);
 				return;
 			}
 
 			if (_launcher == null)
 			{
+				GameAudioManager.PlayError();
 				ShowPropToast("发射器未就绪，请稍后再试");
 				return;
 			}
 
 			if (!_launcher.CanShoot)
 			{
+				GameAudioManager.PlayError();
 				ShowPropToast("当前正在发射或结算中，请稍候");
 				return;
 			}
@@ -459,6 +504,7 @@ namespace GameLogic
 
 		private void OnClickHomesBtn()
 		{
+			GameAudioManager.PlayButtonClick();
 			Time.timeScale = 0f;
 			GameModule.UI.ShowUIAsync<ResourceGameUI>();
 		}
@@ -568,7 +614,7 @@ namespace GameLogic
 					_lastBalls = -1;
 
 					if (_textScore != null) _textScore.text = "分数 --";
-					if (_textBalls != null) _textBalls.text = "剩余球 --";
+					if (_textBalls != null) _textBalls.text = "--";
 				}
 
 				return;
@@ -591,7 +637,7 @@ namespace GameLogic
 				_lastBalls = balls;
 
 				if (_textBalls != null)
-					_textBalls.text = $"剩余球 {balls}";
+					_textBalls.text = $"{balls}";
 			}
 		}
 	}

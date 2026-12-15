@@ -1,20 +1,17 @@
 using UnityEngine;
 using UnityEngine.UI;
 using SimpleFramework;
+using HexBubble;
 
 namespace GameLogic
 {
 	/// <summary>
 	/// 主页设置弹窗（对应已有预制体：Assets/AssetRaw/UI/SettingsGameUI.prefab）。
-	/// 支持背景音乐 / 音效开关与音量滑条调节，并持久化到 PlayerPrefs。
+	/// 支持背景音乐 / 音效独立开关与音量滑条调节，并持久化到 PlayerPrefs。
 	/// </summary>
 	[Window(UILayer.UI, location: "SettingsGameUI", hideTimeToClose: 0)]
 	public class SettingsGameUI : UIWindow
 	{
-		private const string PrefsMusicMuteKey = "HexBubble_MusicMute";
-		private const string PrefsSoundMuteKey = "HexBubble_SoundMute";
-		private const string PrefsMusicVolKey = "HexBubble_MusicVolume";
-		private const string PrefsSoundVolKey = "HexBubble_SoundVolume";
 
 		#region 脚本工具生成的代码
 
@@ -82,6 +79,7 @@ namespace GameLogic
 
 		protected override void OnCreate()
 		{
+			GameAudioManager.PlayPopupOpen();
 			LoadAndApply();
 		}
 
@@ -92,10 +90,10 @@ namespace GameLogic
 
 		private void LoadAndApply()
 		{
-			_musicMuted = PlayerPrefs.GetInt(PrefsMusicMuteKey, 0) == 1;
-			_soundMuted = PlayerPrefs.GetInt(PrefsSoundMuteKey, 0) == 1;
-			_musicVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(PrefsMusicVolKey, 1f));
-			_soundVolume = Mathf.Clamp01(PlayerPrefs.GetFloat(PrefsSoundVolKey, 1f));
+			_musicMuted = GameAudioManager.IsMusicMuted;
+			_soundMuted = GameAudioManager.IsSoundMuted;
+			_musicVolume = GameAudioManager.MusicVolume;
+			_soundVolume = GameAudioManager.SoundVolume;
 
 			if (_sliderProMusic != null)
 				_sliderProMusic.SetValueWithoutNotify(_musicMuted ? 0f : _musicVolume);
@@ -104,7 +102,6 @@ namespace GameLogic
 				_sliderProSound.SetValueWithoutNotify(_soundMuted ? 0f : _soundVolume);
 
 			RefreshLabels();
-			ApplyMasterAudio();
 		}
 
 		private void RefreshLabels()
@@ -116,69 +113,57 @@ namespace GameLogic
 				_textTitleSound.text = _soundMuted ? "音效：关" : "音效：开";
 		}
 
-		private void ApplyMasterAudio()
-		{
-			float effective = (_musicMuted && _soundMuted)
-				? 0f
-				: Mathf.Max(_musicMuted ? 0f : _musicVolume, _soundMuted ? 0f : _soundVolume);
-			AudioListener.volume = Mathf.Clamp01(effective);
-		}
-
 		#endregion
 
 		#region 事件回调
 
 		private void OnClickCloseBtn()
 		{
+			GameAudioManager.PlayPopupClose();
 			Close();
 		}
 
 		private void OnClickMusicBtn()
 		{
-			_musicMuted = !_musicMuted;
-			PlayerPrefs.SetInt(PrefsMusicMuteKey, _musicMuted ? 1 : 0);
-			PlayerPrefs.Save();
+			_musicMuted = !GameAudioManager.IsMusicMuted;
+			GameAudioManager.SetMusicMuted(_musicMuted);
+			GameAudioManager.PlayButtonClick();
 
 			if (_sliderProMusic != null)
-				_sliderProMusic.SetValueWithoutNotify(_musicMuted ? 0f : _musicVolume);
+				_sliderProMusic.SetValueWithoutNotify(_musicMuted ? 0f : GameAudioManager.MusicVolume);
 
 			RefreshLabels();
-			ApplyMasterAudio();
 		}
 
 		private void OnClickSoundBtn()
 		{
-			_soundMuted = !_soundMuted;
-			PlayerPrefs.SetInt(PrefsSoundMuteKey, _soundMuted ? 1 : 0);
-			PlayerPrefs.Save();
+			_soundMuted = !GameAudioManager.IsSoundMuted;
+			GameAudioManager.SetSoundMuted(_soundMuted);
+			if (!_soundMuted)
+				GameAudioManager.PlayButtonClick();
 
 			if (_sliderProSound != null)
-				_sliderProSound.SetValueWithoutNotify(_soundMuted ? 0f : _soundVolume);
+				_sliderProSound.SetValueWithoutNotify(_soundMuted ? 0f : GameAudioManager.SoundVolume);
 
 			RefreshLabels();
-			ApplyMasterAudio();
 		}
 
 		private void OnSliderProMusicChange(float value)
 		{
 			_musicVolume = Mathf.Clamp01(value);
 			_musicMuted = _musicVolume <= 0.001f;
-			PlayerPrefs.SetFloat(PrefsMusicVolKey, _musicVolume);
-			PlayerPrefs.SetInt(PrefsMusicMuteKey, _musicMuted ? 1 : 0);
-			PlayerPrefs.Save();
+			GameAudioManager.SetMusicVolume(_musicVolume);
+			GameAudioManager.SetMusicMuted(_musicMuted);
 			RefreshLabels();
-			ApplyMasterAudio();
 		}
 
 		private void OnSliderProSoundChange(float value)
 		{
 			_soundVolume = Mathf.Clamp01(value);
 			_soundMuted = _soundVolume <= 0.001f;
-			PlayerPrefs.SetFloat(PrefsSoundVolKey, _soundVolume);
-			PlayerPrefs.SetInt(PrefsSoundMuteKey, _soundMuted ? 1 : 0);
-			PlayerPrefs.Save();
+			GameAudioManager.SetSoundVolume(_soundVolume);
+			GameAudioManager.SetSoundMuted(_soundMuted);
 			RefreshLabels();
-			ApplyMasterAudio();
 		}
 
 		#endregion

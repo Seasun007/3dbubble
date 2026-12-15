@@ -76,12 +76,14 @@ namespace GameLogic
 		// 兜底用：UserDatas 里没传 snapshot 时，从场景里找。
 		private BubbleGameSnapshot _snapshot;
 		private bool _hasSnapshot;
+		private bool _playedResultSfx;
 
 		private BubbleGameFlow _flow;
 		private LevelManager _levelManager;
 
 		protected override void OnCreate()
 		{
+			_playedResultSfx = false;
 			ReadUserData();
 			Refresh();
 		}
@@ -144,6 +146,14 @@ namespace GameLogic
 			}
 
 			bool win = snap.Result == BubbleGameResult.Victory;
+			if (!_playedResultSfx)
+			{
+				_playedResultSfx = true;
+				if (win)
+					GameAudioManager.PlayWin();
+				else
+					GameAudioManager.PlayLose();
+			}
 			string levelText = LevelManager.FormatLevelTitle(LevelManager.GetActiveLevelNumber());
 
 			if (_textTitle != null)
@@ -160,9 +170,8 @@ namespace GameLogic
 			if (_textDetail != null)
 			{
 				_textDetail.text =
-					$"总分 {snap.TotalScore}\n" +
-					$"消除 {snap.ClearedCount} 球  ·  {snap.ClearScore} 分\n" +
-					$"奖励球 {snap.BonusCollected} 个  ·  {snap.BonusScore} 分";
+					$"消除球数：{snap.ClearedCount}\n" +
+					$"收集奖励球：{snap.BonusCollected}";
 			}
 		}
 
@@ -184,6 +193,7 @@ namespace GameLogic
 				return;
 			}
 
+			GameAudioManager.PlayButtonClick();
 			Time.timeScale = 1f;
 			LevelManager mgr = _levelManager;
 
@@ -212,9 +222,12 @@ namespace GameLogic
 			// 重新挑战消耗 1 点体力；体力不足则直接弹出补充体力弹窗（与暂停页一致）
 			if (!StaminaSystem.TryConsume(StaminaSystem.CostPerGame))
 			{
+				GameAudioManager.PlayError();
 				GameModule.UI.ShowUIAsync<StaminaAddUI>();
 				return;
 			}
+
+			GameAudioManager.PlayButtonClick();
 
 			Time.timeScale = 1f;
 			LevelManager mgr = _levelManager;

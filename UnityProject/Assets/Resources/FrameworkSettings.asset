@@ -16,8 +16,8 @@ MonoBehaviour:
   EnableDebugLog: 1
   DefaultPackageName: DefaultPackage
   LoadSource: 0
-  HostServerURL: http://127.0.0.1:8080/WebGL/DefaultPackage/v1_1
-  FallbackHostServerURL: http://127.0.0.1:8080/WebGL/DefaultPackage/v1_1
+  HostServerURL: https://your-cdn-domain.com/minigame/demo/WebGL/DefaultPackage/v1_0
+  FallbackHostServerURL: https://your-cdn-domain.com/minigame/demo/WebGL/DefaultPackage/v1_0
   PreloadTag: PRELOAD
   AutoUnloadBundleWhenUnused: 0
   OperationMaxTimeSliceMs: 30

@@ -95,7 +95,7 @@ MonoBehaviour:
       AssetTags: 
       ActiveRuleName: EnableGroup
       Collectors:
-      - CollectPath: Assets/AssetRaw/UI
+      - CollectPath: Assets/AssetRaw/UIPrefab
         CollectorGUID: 
         CollectorType: 0
         AddressRuleName: AddressByFileName
@@ -118,6 +118,19 @@ MonoBehaviour:
         UserData: 
       - CollectPath: Assets/AssetRaw/UIRaw/Raw
         CollectorGUID: 
+        CollectorType: 0
+        AddressRuleName: AddressByFileName
+        PackRuleName: PackDirectory
+        FilterRuleName: CollectAll
+        AssetTags: 
+        UserData: 
+    - GroupName: Default Group
+      GroupDesc: 
+      AssetTags: 
+      ActiveRuleName: EnableGroup
+      Collectors:
+      - CollectPath: Assets/AssetRaw/New Folder
+        CollectorGUID: fca769802b0460d44b3d4193c607f391
         CollectorType: 0
         AddressRuleName: AddressByFileName
         PackRuleName: PackDirectory

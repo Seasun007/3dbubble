@@ -9,11 +9,6 @@ namespace GameLogic
 	[Window(UILayer.UI, location: "ResourceGameUI")]
 	public class ResourceGameUI : UIWindow
 	{
-		private const string PrefsMusicMuteKey = "HexBubble_MusicMute";
-		private const string PrefsSoundMuteKey = "HexBubble_SoundMute";
-		private const string PrefsMusicVolKey = "HexBubble_MusicVolume";
-		private const string PrefsSoundVolKey = "HexBubble_SoundVolume";
-
 		#region 脚本工具生成的代码
 
 		private RectTransform _rectContent;
@@ -64,6 +59,7 @@ namespace GameLogic
 
 		protected override void OnCreate()
 		{
+			GameAudioManager.PlayPopupOpen();
 			RefreshLevelText();
 			LoadAndRefreshAudioState();
 		}
@@ -93,10 +89,9 @@ namespace GameLogic
 
 		private void LoadAndRefreshAudioState()
 		{
-			_musicMuted = PlayerPrefs.GetInt(PrefsMusicMuteKey, 0) == 1;
-			_soundMuted = PlayerPrefs.GetInt(PrefsSoundMuteKey, 0) == 1;
+			_musicMuted = GameAudioManager.IsMusicMuted;
+			_soundMuted = GameAudioManager.IsSoundMuted;
 			RefreshAudioLabels();
-			ApplyMasterAudio();
 		}
 
 		private void RefreshAudioLabels()
@@ -108,21 +103,13 @@ namespace GameLogic
 				_textTitleSound.text = _soundMuted ? "音效：关" : "音效：开";
 		}
 
-		private void ApplyMasterAudio()
-		{
-			float musicVol = Mathf.Clamp01(PlayerPrefs.GetFloat(PrefsMusicVolKey, 1f));
-			float soundVol = Mathf.Clamp01(PlayerPrefs.GetFloat(PrefsSoundVolKey, 1f));
-			float effective = (_musicMuted && _soundMuted)
-				? 0f
-				: Mathf.Max(_musicMuted ? 0f : musicVol, _soundMuted ? 0f : soundVol);
-			AudioListener.volume = Mathf.Clamp01(effective);
-		}
-
 		#endregion
 
 		#region 事件回调
 		private void OnClickCloseBtn()
 		{
+			GameAudioManager.PlayPopupClose();
+
 			// 恢复游戏时间
 			Time.timeScale = 1f;
 
@@ -131,19 +118,18 @@ namespace GameLogic
 		}
 		private void OnClickMusicBtn()
 		{
-			_musicMuted = !_musicMuted;
-			PlayerPrefs.SetInt(PrefsMusicMuteKey, _musicMuted ? 1 : 0);
-			PlayerPrefs.Save();
+			_musicMuted = !GameAudioManager.IsMusicMuted;
+			GameAudioManager.SetMusicMuted(_musicMuted);
+			GameAudioManager.PlayButtonClick();
 			RefreshAudioLabels();
-			ApplyMasterAudio();
 		}
 		private void OnClickSoundBtn()
 		{
-			_soundMuted = !_soundMuted;
-			PlayerPrefs.SetInt(PrefsSoundMuteKey, _soundMuted ? 1 : 0);
-			PlayerPrefs.Save();
+			_soundMuted = !GameAudioManager.IsSoundMuted;
+			GameAudioManager.SetSoundMuted(_soundMuted);
+			if (!_soundMuted)
+				GameAudioManager.PlayButtonClick();
 			RefreshAudioLabels();
-			ApplyMasterAudio();
 		}
 		private void OnClickRetryBtn()
 		{
@@ -163,9 +149,12 @@ namespace GameLogic
 			// 重新开始消耗 1 点体力；体力不足则直接弹出补充体力弹窗（看完广告 +1 即可直接重开）
 			if (!StaminaSystem.TryConsume(StaminaSystem.CostPerGame))
 			{
+				GameAudioManager.PlayError();
 				GameModule.UI.ShowUIAsync<StaminaAddUI>();
 				return;
 			}
+
+			GameAudioManager.PlayButtonClick();
 
 			// 恢复游戏时间并通过过场动画平滑重建当前关卡
 			Time.timeScale = 1f;
@@ -182,8 +171,10 @@ namespace GameLogic
 			if (LoadingTransitionAnimator.IsTransitioning)
 				return;
 
-			// 返回主菜单时先锁定局内瞄准发射，避免过场期间误操作
+			// 返回主菜单时先锁定局内状态并停止残留局内音效，避免过场与主页期间继续响起撞桩/进篮音
 			BubbleGameFlow.IsInMainMenu = true;
+			GameAudioManager.StopAllSfx();
+			GameAudioManager.PlayButtonClick();
 			Time.timeScale = 1f;
 
 			LoadingTransitionAnimator.RunTransitionAsync(async () =>

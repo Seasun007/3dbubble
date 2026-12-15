@@ -1,0 +1,93 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1 &7710000000000000001
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 7710000000000000002}
+  - component: {fileID: 7710000000000000003}
+  m_Layer: 0
+  m_Name: GameAudioManager
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!4 &7710000000000000002
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7710000000000000001}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+--- !u!114 &7710000000000000003
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 7710000000000000001}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c3d4e5f6a7b84901c234567890def001, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: 
+  mainMenuBgm: {fileID: 8300000, guid: 2611e6b5da252ba43a282bbdadf58284, type: 3}
+  gameplayBgm: {fileID: 8300000, guid: 80b540901bac68d4eb1646d1a061fab4, type: 3}
+  bgmBaseScale: 0.55
+  bgmCrossfadeDuration: 1.2
+  bgmLoopStartOffset: 0.25
+  bgmLoopTailTrim: 3.5
+  shootClips:
+  - {fileID: 8300000, guid: 9d724331c7de2354e93d89ce9790a186, type: 3}
+  - {fileID: 8300000, guid: d3b3504b2abccbe47975ac0a4e2d57f0, type: 3}
+  - {fileID: 8300000, guid: c09758352b60e6146a32bd47330808a9, type: 3}
+  swapClips:
+  - {fileID: 8300000, guid: c4ba326f43eb4cf439a7fc70e946d7fb, type: 3}
+  - {fileID: 8300000, guid: d3b3504b2abccbe47975ac0a4e2d57f0, type: 3}
+  wallBounceClips:
+  - {fileID: 8300000, guid: afe75865027ac7c41a15308c8eb789aa, type: 3}
+  - {fileID: 8300000, guid: ac51e6e0aca4fc6458de7f56e20288fa, type: 3}
+  - {fileID: 8300000, guid: fd98511dfa7c50742ab75d4fa1c7016c, type: 3}
+  bonusBounceClips:
+  - {fileID: 8300000, guid: 3de3811325ca5704e9177c0c1938a6bf, type: 3}
+  - {fileID: 8300000, guid: 72d893c9a4103a54590bbdfc94b4ebff, type: 3}
+  - {fileID: 8300000, guid: 722bad3b10fd1ce44a7a1ba230b2186f, type: 3}
+  attachClips:
+  - {fileID: 8300000, guid: d19a1495da612df448142cee550d3195, type: 3}
+  - {fileID: 8300000, guid: e310df385df45cc46bd73eb02c78ca92, type: 3}
+  - {fileID: 8300000, guid: c263db8807fda0545b78c5625a90d403, type: 3}
+  matchPopClips:
+  - {fileID: 8300000, guid: d6d00a7878eacd2438f1631604fbc931, type: 3}
+  pegHitClips:
+  - {fileID: 8300000, guid: afe75865027ac7c41a15308c8eb789aa, type: 3}
+  - {fileID: 8300000, guid: ac51e6e0aca4fc6458de7f56e20288fa, type: 3}
+  - {fileID: 8300000, guid: fd98511dfa7c50742ab75d4fa1c7016c, type: 3}
+  - {fileID: 8300000, guid: c4ba326f43eb4cf439a7fc70e946d7fb, type: 3}
+  basketPlankClip: {fileID: 8300000, guid: f466f62cba938604da98449487fa92da, type: 3}
+  basketChimeClip: {fileID: 8300000, guid: 2d86b257791d59c439a15422a994b2f3, type: 3}
+  bonusCollectClip: {fileID: 8300000, guid: f6a7b8c9d0e14234f567890a20000001, type: 3}
+  propActivateClip: {fileID: 8300000, guid: 250717378c52ee340b0c029902d92bbd, type: 3}
+  errorClip: {fileID: 8300000, guid: 5785dec441ca9fe4d8875e7e60005961, type: 3}
+  buttonClickClips:
+  - {fileID: 8300000, guid: afe75865027ac7c41a15308c8eb789aa, type: 3}
+  - {fileID: 8300000, guid: ac51e6e0aca4fc6458de7f56e20288fa, type: 3}
+  popupOpenClip: {fileID: 0}
+  popupCloseClip: {fileID: 8300000, guid: fd98511dfa7c50742ab75d4fa1c7016c, type: 3}
+  transitionCoverClip: {fileID: 0}
+  transitionRevealClip: {fileID: 0}
+  rewardClip: {fileID: 8300000, guid: 957a445b695a4ae4bacd422867cc3829, type: 3}
+  winClip: {fileID: 8300000, guid: fe0096259e7c1e24c9ae491561fdd92f, type: 3}
+  loseClip: {fileID: 8300000, guid: 88f73c96ae29b1748985d5ec3d4b5f18, type: 3}

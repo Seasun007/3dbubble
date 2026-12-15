@@ -23,6 +23,8 @@ namespace HexBubble
 
         private Vector2 planePosition;
         private Vector2 planeDirection;
+        private float launchPlaneY;
+        private const float BottomOutMargin = 1.2f;
 
         /// <summary>
         /// 本次 substep 是否发生了「奖励球墙壁反弹」。
@@ -91,6 +93,7 @@ namespace HexBubble
 
             planePosition = startLocal;
             planeDirection = directionLocal.normalized;
+            launchPlaneY = startLocal.y;
 
             matchManager = manager;
 
@@ -349,8 +352,7 @@ namespace HexBubble
                         resolved = true;
                         launched = false;
 
-                        if (activeProp == PropType.Dye)
-                            PropSystem.RefundOne(PropType.Dye, "未命中球阵，染色球已返还");
+                        RefundPropOnMiss();
 
                         if (launcher != null)
                             launcher.OnProjectileMiss();
@@ -371,6 +373,7 @@ namespace HexBubble
 
                         scalePulseTimer = ScalePulseDuration;
                         BallImpactFeedback.Get().PlayWallBounceFeedback();
+                        GameAudioManager.PlayWallBounce();
 
                         Vector3 secondSeg = nextWorld - wallHitWorld;
                         float secondDist = secondSeg.magnitude;
@@ -417,6 +420,21 @@ namespace HexBubble
 
                 travelled += substepDistance;
 
+                // 若打在奖励球上向下弹回，飞过底部炮口线后立刻回收，防止在屏幕外空飞卡住发射器
+                if (planeDirection.y < 0f && planePosition.y < launchPlaneY - BottomOutMargin)
+                {
+                    resolved = true;
+                    launched = false;
+
+                    RefundPropOnMiss();
+
+                    if (launcher != null)
+                        launcher.OnProjectileMiss();
+
+                    ReturnToPool();
+                    return;
+                }
+
                 if (travelled >= maxTravelDistance)
                     break;
             }
@@ -428,14 +446,21 @@ namespace HexBubble
             {
                 resolved = true;
 
-                if (activeProp == PropType.Dye)
-                    PropSystem.RefundOne(PropType.Dye, "未命中球阵，染色球已返还");
+                RefundPropOnMiss();
 
                 if (launcher != null)
                     launcher.OnProjectileMiss();
 
                 ReturnToPool();
             }
+        }
+
+        private void RefundPropOnMiss()
+        {
+            if (activeProp == PropType.Dye)
+                PropSystem.RefundOne(PropType.Dye, "未命中球阵，染色球已返还");
+            else if (activeProp == PropType.Rainbow)
+                PropSystem.RefundOne(PropType.Rainbow, "未命中球阵，彩虹球已返还");
         }
 
         private void StepHomingFlight()
@@ -654,6 +679,7 @@ namespace HexBubble
 
                 scalePulseTimer = ScalePulseDuration;
                 BallImpactFeedback.Get().PlayBonusBounceFeedback();
+                GameAudioManager.PlayBonusBounce();
 
                 bouncedThisStep = true;
 
@@ -664,8 +690,7 @@ namespace HexBubble
                     resolved = true;
                     launched = false;
 
-                    if (activeProp == PropType.Dye)
-                        PropSystem.RefundOne(PropType.Dye, "未命中球阵，染色球已返还");
+                    RefundPropOnMiss();
 
                     if (launcher != null)
                         launcher.OnProjectileMiss();

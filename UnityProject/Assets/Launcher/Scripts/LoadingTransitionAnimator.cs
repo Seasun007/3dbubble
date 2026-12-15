@@ -274,6 +274,11 @@ namespace Launcher
             if (tipText != null && isReveal)
                 tipText.gameObject.SetActive(false);
 
+            if (isReveal)
+                HexBubble.GameAudioManager.PlayTransitionReveal();
+            else
+                HexBubble.GameAudioManager.PlayTransitionCover();
+
             while (elapsed < safeDur)
             {
                 elapsed += Time.unscaledDeltaTime;

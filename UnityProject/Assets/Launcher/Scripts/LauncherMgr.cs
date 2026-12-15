@@ -120,8 +120,7 @@ namespace Launcher
 
         public static void CloseLoading()
         {
-            OnCloseLoading?.Invoke();
-            CloseUI<LoadUpdateUI>();
+            CloseGameLoading();
         }
         public static void CloseGameLoading()
         {

@@ -55,6 +55,7 @@ namespace HexBubble
             {
                 gameFlow.Settled += OnSettled;
                 gameFlow.StateChanged += OnStateChanged;
+                gameFlow.ReviveRequested += OnReviveRequested;
             }
         }
 
@@ -64,6 +65,7 @@ namespace HexBubble
             {
                 gameFlow.Settled -= OnSettled;
                 gameFlow.StateChanged -= OnStateChanged;
+                gameFlow.ReviveRequested -= OnReviveRequested;
             }
         }
 
@@ -73,6 +75,20 @@ namespace HexBubble
             // 这里补上 timeScale 恢复，否则重开后整个游戏是静止的。
             if (resumeOnClose && state == BubbleGameState.Playing)
                 Time.timeScale = 1f;
+        }
+
+        private void OnReviveRequested(int remainingBalls)
+        {
+            if (!autoOpenOnSettle || GameModule.Driver == null)
+            {
+                gameFlow?.DeclineRevive();
+                return;
+            }
+
+            if (pauseOnOpen)
+                Time.timeScale = 0f;
+
+            GameModule.UI.ShowUIAsync<GameLogic.ReviveAdUI>(remainingBalls);
         }
 
         private void OnSettled(BubbleGameSnapshot snapshot)

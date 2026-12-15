@@ -88,6 +88,7 @@ namespace GameLogic
 
 		protected override void OnCreate()
 		{
+			GameAudioManager.PlayReward();
 			ReadUserData();
 			RefreshView();
 		}
@@ -132,6 +133,7 @@ namespace GameLogic
 
 		private void OnClickConfirmBtn()
 		{
+			GameAudioManager.PlayButtonClick();
 			Close();
 		}
 

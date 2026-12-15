@@ -99,12 +99,7 @@ namespace HexBubble
             bool[,] visited = new bool[rows, cols];
             var queue = new Queue<GridPosition>();
             var neighborBuf = new List<GridPosition>(6);
-
-            int singletons = 0;
-            int pairs = 0;
-            int groups3Plus = 0;
-            int minRow = rows;
-            int maxRow = -1;
+            var uniqueColors = new HashSet<int>();
 
             for (int r = 0; r < rows; r++)
             {
@@ -115,8 +110,7 @@ namespace HexBubble
                         continue;
 
                     normalBallCount++;
-                    if (r < minRow) minRow = r;
-                    if (r > maxRow) maxRow = r;
+                    uniqueColors.Add(color);
 
                     if (visited[r, c])
                         continue;
@@ -125,11 +119,9 @@ namespace HexBubble
                     visited[r, c] = true;
                     queue.Enqueue(new GridPosition(r, c));
 
-                    int size = 0;
                     while (queue.Count > 0)
                     {
                         GridPosition cur = queue.Dequeue();
-                        size++;
                         getNeighbors(cur, neighborBuf);
 
                         for (int i = 0; i < neighborBuf.Count; i++)
@@ -149,33 +141,25 @@ namespace HexBubble
                             }
                         }
                     }
-
-                    if (size == 1) singletons++;
-                    else if (size == 2) pairs++;
-                    else groups3Plus++;
                 }
             }
 
             if (normalBallCount == 0)
                 return Mathf.Max(1, minShots);
 
-            int occupiedRows = maxRow >= minRow ? (maxRow - minRow + 1) : 0;
+            // 简洁精准公式（对标 3D 斜坡大盘 ~22~25 球/发的黄金节奏）：
+            //   1. 总球数主基准（68%）+ 同色连通块细碎度修正（32%）
+            //   2. 颜色数越多，卡色/垫球越多，按颜色数线性微调（3色 0.97 -> 6色 1.12）
+            int colorCount = Mathf.Clamp(uniqueColors.Count, 2, 6);
+            float ballEstimate = normalBallCount / 25.0f;
+            float clusterEstimate = clusterCount * 0.45f;
+            float colorFactor = 0.82f + colorCount * 0.05f;
 
-            // 大簇约 1 发可消，2 连需补 1 发，孤立球需垫球或连带掉落
-            float clusterWeightedShots =
-                groups3Plus * 0.9f +
-                pairs * 1.0f +
-                singletons * 1.15f;
+            float estimated = (ballEstimate * 0.68f + clusterEstimate * 0.32f)
+                              * colorFactor
+                              * Mathf.Max(0.1f, difficultyMultiplier);
 
-            // 行数越深时，断层造成的整片悬空掉落收益越高
-            float heightFactor = Mathf.Lerp(
-                1.0f,
-                0.65f,
-                Mathf.Clamp01((occupiedRows - 6f) / 42f));
-
-            float estimated = clusterWeightedShots * heightFactor * Mathf.Max(0.1f, difficultyMultiplier);
             int total = Mathf.CeilToInt(estimated) + Mathf.Max(0, extraBuffer);
-
             return Mathf.Max(Mathf.Max(1, minShots), total);
         }
     }
