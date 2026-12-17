@@ -12,11 +12,38 @@ namespace HexBubble
         /// <summary>本关可发射球数（<= 0 表示加载时根据球阵自动匹配计算）。</summary>
         public int shotCount;
         public List<int> grid;
+        /// <summary>可选：锁链障碍掩码（与 grid 等长，1=该格球初始被锁住，0=普通未锁定；留空或缺失则全部不锁定）。</summary>
+        public List<int> lockedGrid;
 
         public int GetCell(int x, int y)
         {
             if (x < 0 || x >= width || y < 0 || y >= height) return -1;
             return grid[y * width + x];
+        }
+
+        public bool IsCellLocked(int x, int y)
+        {
+            if (lockedGrid == null || x < 0 || x >= width || y < 0 || y >= height)
+                return false;
+
+            int idx = y * width + x;
+            return idx >= 0 && idx < lockedGrid.Count && lockedGrid[idx] > 0;
+        }
+
+        public void SetCellLocked(int x, int y, bool locked)
+        {
+            if (x < 0 || x >= width || y < 0 || y >= height)
+                return;
+
+            int total = width * height;
+            if (lockedGrid == null || lockedGrid.Count != total)
+            {
+                lockedGrid = new List<int>(total);
+                for (int i = 0; i < total; i++)
+                    lockedGrid.Add(0);
+            }
+
+            lockedGrid[y * width + x] = locked ? 1 : 0;
         }
     }
 
@@ -48,6 +75,11 @@ namespace HexBubble
                     BallView b = grid.GetBall(new GridPosition(r, c));
                     return (b != null && b.ColorType >= 0) ? b.ColorType : -1;
                 },
+                (r, c) =>
+                {
+                    BallView b = grid.GetBall(new GridPosition(r, c));
+                    return b != null && b.IsLocked;
+                },
                 (pos, buf) => grid.GetNeighbors(pos, buf),
                 difficultyMultiplier,
                 minShots,
@@ -74,6 +106,7 @@ namespace HexBubble
                 data.height,
                 data.width,
                 (r, c) => data.GetCell(c, r),
+                (r, c) => data.IsCellLocked(c, r),
                 (pos, buf) => HexGridNeighbor.GetNeighbors(pos, buf, 0),
                 difficultyMultiplier,
                 minShots,
@@ -86,6 +119,7 @@ namespace HexBubble
             int rows,
             int cols,
             Func<int, int, int> getColor,
+            Func<int, int, bool> isLocked,
             Action<GridPosition, List<GridPosition>> getNeighbors,
             float difficultyMultiplier,
             int minShots,
@@ -95,6 +129,7 @@ namespace HexBubble
         {
             normalBallCount = 0;
             clusterCount = 0;
+            int lockedBallCount = 0;
 
             bool[,] visited = new bool[rows, cols];
             var queue = new Queue<GridPosition>();
@@ -110,6 +145,8 @@ namespace HexBubble
                         continue;
 
                     normalBallCount++;
+                    if (isLocked != null && isLocked(r, c))
+                        lockedBallCount++;
                     uniqueColors.Add(color);
 
                     if (visited[r, c])
@@ -158,6 +195,10 @@ namespace HexBubble
             float estimated = (ballEstimate * 0.68f + clusterEstimate * 0.32f)
                               * colorFactor
                               * Mathf.Max(0.1f, difficultyMultiplier);
+
+            // 锁链障碍球需要二次消除，按锁球数量给予温和的额外弹药补偿
+            if (lockedBallCount > 0)
+                estimated += lockedBallCount * 0.16f;
 
             int total = Mathf.CeilToInt(estimated) + Mathf.Max(0, extraBuffer);
             return Mathf.Max(Mathf.Max(1, minShots), total);

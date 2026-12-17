@@ -223,6 +223,7 @@ namespace GameLogic
 
 			SetTutorialStep(0);
 			NewFeatureUnlockUI.TryShowForLevel(levelNumber);
+			ObstacleIntroUI.TryShowForLevel(levelNumber);
 		}
 
 		private void SetTutorialStep(int step)

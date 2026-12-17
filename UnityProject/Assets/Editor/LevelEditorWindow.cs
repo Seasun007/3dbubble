@@ -13,7 +13,9 @@ namespace HexBubble.EditorTools
             Brush = 0,
             Fill = 1,
             Erase = 2,
-            Eyedropper = 3
+            Eyedropper = 3,
+            Lock = 4,
+            Unlock = 5
         }
 
         private struct LevelSnapshot
@@ -22,6 +24,7 @@ namespace HexBubble.EditorTools
             public int height;
             public int shotCount;
             public int[] grid;
+            public int[] lockedGrid;
         }
 
         private const string LevelsDir = "Assets/Resources/Levels";
@@ -294,6 +297,11 @@ namespace HexBubble.EditorTools
             DrawToolButton(PaintTool.Fill, "填充 (G)");
             DrawToolButton(PaintTool.Erase, "擦除 (E)");
             DrawToolButton(PaintTool.Eyedropper, "吸管 (I)");
+            EditorGUILayout.EndHorizontal();
+
+            EditorGUILayout.BeginHorizontal();
+            DrawToolButton(PaintTool.Lock, "加锁障碍");
+            DrawToolButton(PaintTool.Unlock, "移除锁链");
             EditorGUILayout.EndHorizontal();
 
             EditorGUILayout.Space(4);
@@ -630,6 +638,21 @@ namespace HexBubble.EditorTools
                                 Vector3.forward,
                                 ballRadius * 0.26f);
 
+                            // 锁链障碍视觉标记（深铁色交叉锁带 + 金色锁芯）
+                            if (currentLevel.IsCellLocked(x, y))
+                            {
+                                float rLock = ballRadius * 0.78f;
+                                Handles.color = new Color(0.16f, 0.18f, 0.22f, 0.95f);
+                                Handles.DrawAAPolyLine(3f,
+                                    center + new Vector3(-rLock, -rLock, 0f),
+                                    center + new Vector3(rLock, rLock, 0f));
+                                Handles.DrawAAPolyLine(3f,
+                                    center + new Vector3(-rLock, rLock, 0f),
+                                    center + new Vector3(rLock, -rLock, 0f));
+                                Handles.color = new Color(1f, 0.84f, 0.22f, 1f);
+                                Handles.DrawSolidDisc(center, Vector3.forward, ballRadius * 0.34f);
+                            }
+
                             // 悬空球红框警告
                             if (highlightFloating && floatingCells.Contains(new GridPosition(y, x)))
                             {
@@ -743,6 +766,11 @@ namespace HexBubble.EditorTools
                 ApplyBrushAt(hoveredCell, value);
                 e.Use();
             }
+            else if (isDraggingStroke && (currentTool == PaintTool.Lock || currentTool == PaintTool.Unlock))
+            {
+                ApplyLockBrushAt(hoveredCell, currentTool == PaintTool.Lock);
+                e.Use();
+            }
         }
 
         private void PickColorAt(GridPosition pos)
@@ -830,6 +858,39 @@ namespace HexBubble.EditorTools
                     }
 
                     SetCell(p.Col, p.Row, colorValue);
+                    if (colorValue < 0 && currentLevel.IsCellLocked(p.Col, p.Row))
+                        currentLevel.SetCellLocked(p.Col, p.Row, false);
+                    anyChanged = true;
+                }
+            }
+
+            if (anyChanged)
+            {
+                MarkDirty();
+                Repaint();
+            }
+        }
+
+        private void ApplyLockBrushAt(GridPosition center, bool locked)
+        {
+            CollectBrushCells(center, brushPreviewCells);
+
+            bool anyChanged = false;
+            for (int i = 0; i < brushPreviewCells.Count; i++)
+            {
+                GridPosition p = brushPreviewCells[i];
+                if (currentLevel.GetCell(p.Col, p.Row) < 0)
+                    continue;
+
+                if (currentLevel.IsCellLocked(p.Col, p.Row) != locked)
+                {
+                    if (!strokeSnapshotSaved)
+                    {
+                        PushUndoSnapshot();
+                        strokeSnapshotSaved = true;
+                    }
+
+                    currentLevel.SetCellLocked(p.Col, p.Row, locked);
                     anyChanged = true;
                 }
             }
@@ -1521,7 +1582,8 @@ namespace HexBubble.EditorTools
                 width = currentLevel.width,
                 height = currentLevel.height,
                 shotCount = currentLevel.shotCount,
-                grid = currentLevel.grid.ToArray()
+                grid = currentLevel.grid.ToArray(),
+                lockedGrid = currentLevel.lockedGrid != null ? currentLevel.lockedGrid.ToArray() : null
             });
 
             if (undoStack.Count > MaxUndoSteps)
@@ -1540,7 +1602,8 @@ namespace HexBubble.EditorTools
                 width = currentLevel.width,
                 height = currentLevel.height,
                 shotCount = currentLevel.shotCount,
-                grid = currentLevel.grid.ToArray()
+                grid = currentLevel.grid.ToArray(),
+                lockedGrid = currentLevel.lockedGrid != null ? currentLevel.lockedGrid.ToArray() : null
             });
 
             LevelSnapshot snap = undoStack[undoStack.Count - 1];
@@ -1559,7 +1622,8 @@ namespace HexBubble.EditorTools
                 width = currentLevel.width,
                 height = currentLevel.height,
                 shotCount = currentLevel.shotCount,
-                grid = currentLevel.grid.ToArray()
+                grid = currentLevel.grid.ToArray(),
+                lockedGrid = currentLevel.lockedGrid != null ? currentLevel.lockedGrid.ToArray() : null
             });
 
             LevelSnapshot snap = redoStack[redoStack.Count - 1];
@@ -1574,6 +1638,7 @@ namespace HexBubble.EditorTools
             currentLevel.height = snap.height;
             currentLevel.shotCount = snap.shotCount;
             currentLevel.grid = new List<int>(snap.grid);
+            currentLevel.lockedGrid = snap.lockedGrid != null ? new List<int>(snap.lockedGrid) : null;
             gridWidth = snap.width;
             gridHeight = snap.height;
             MarkDirty();

@@ -98,6 +98,7 @@ namespace HexBubble
             }
 
             view.Initialize(colorIndex, mat);
+            view.SetLocked(false);
             view.transform.localScale = Vector3.one;
 
             return view;

@@ -61,6 +61,9 @@ namespace HexBubble
         [SerializeField, Min(1)]
         private int referenceFrontRowCount = 53;
 
+        private Vector3 cachedBaseLocalOrigin;
+        private bool hasCachedBaseLocalOrigin;
+
         /// <summary>当前关数（从 1 开始，一直递增）。</summary>
         public int CurrentLevelNumber { get; private set; } = 1;
 
@@ -287,15 +290,21 @@ namespace HexBubble
             float spacing = ballScale * spacingMultiplier;
             layout.SetSpacing(spacing);
 
+            // 首次记录场景初始 LocalOrigin，确保不同行数关卡切换时前排射击线零漂移
+            if (!hasCachedBaseLocalOrigin)
+            {
+                cachedBaseLocalOrigin = layout.LocalOrigin;
+                hasCachedBaseLocalOrigin = true;
+            }
+
             // 短关卡自动前移对齐到基准前排射击线，保证 18/24/28/32/53 行关卡的前排距离完全一致
             int alignForwardRows = referenceFrontRowCount - data.height;
+            Vector3 alignedOrigin = cachedBaseLocalOrigin;
             if (alignForwardRows > 0)
-            {
-                Vector3 alignedOrigin = layout.LocalOrigin;
                 alignedOrigin.y -= alignForwardRows * layout.VerticalSpacing;
-                layout.SetLocalOrigin(alignedOrigin);
-                grid.SyncTargetOriginToLayout();
-            }
+
+            layout.SetLocalOrigin(alignedOrigin);
+            grid.SyncTargetOriginToLayout();
 
             for (int r = 0; r < data.height; r++)
             {
@@ -314,6 +323,7 @@ namespace HexBubble
                     }
 
                     ball.transform.localScale = Vector3.one * ballScale;
+                    ball.SetLocked(data.IsCellLocked(c, r));
                     grid.TryPlaceBall(ball, new GridPosition(r, c));
                 }
             }

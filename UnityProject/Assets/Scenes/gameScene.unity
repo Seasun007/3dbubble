@@ -2367,9 +2367,9 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: a0e67de4e10117e4da1f345dba1de8b4, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  jsonFileName: Level_01
+  jsonFileName: Level_32
   levelFilePrefix: Level_
-  startLevelNumber: 10
+  startLevelNumber: 1
   saveProgress: 1
   autoGenerateWhenFileMissing: 1
   fallbackWidth: 20

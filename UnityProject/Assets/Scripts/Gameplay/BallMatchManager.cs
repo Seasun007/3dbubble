@@ -477,15 +477,56 @@ namespace HexBubble
                 return;
             }
 
-            // 计分：奖励球单独计奖励分，其余球计入普通分
+            // 拆分锁住的球与未锁定的球：
+            //   - 被锁住的球（IsLocked）：本次消除只打破锁链，保留在球阵原位；下次再消才会真正掉落！
+            //   - 未锁定的球（含发射球）：正常计分并脱离掉落。
+            List<BallView> unlockedToDetach = new List<BallView>(matchedBalls.Count);
+            List<BallView> locksBroken = null;
+
+            for (int i = 0; i < matchedBalls.Count; i++)
+            {
+                BallView ball = matchedBalls[i];
+                if (ball == null)
+                    continue;
+
+                if (ball.HasGridPosition && ball.IsLocked)
+                {
+                    if (locksBroken == null)
+                        locksBroken = new List<BallView>(8);
+                    locksBroken.Add(ball);
+                }
+                else
+                {
+                    unlockedToDetach.Add(ball);
+                }
+            }
+
+            if (locksBroken != null && locksBroken.Count > 0)
+            {
+                BallFlightEffects lockFx = BallFlightEffects.Get();
+                Color lockSparkColor = new Color(1f, 0.86f, 0.32f, 1f);
+                for (int i = 0; i < locksBroken.Count; i++)
+                {
+                    BallView lockedBall = locksBroken[i];
+                    if (lockedBall != null && lockedBall.TryBreakLock())
+                    {
+                        lockFx.PlayImpact(lockedBall.transform.position, Vector2.up, lockSparkColor, BallImpactKind.Land);
+                    }
+                }
+
+                GameAudioManager.PlayPegHit();
+                Debug.Log($"<color=yellow>[锁链障碍] 本次消除打破了 {locksBroken.Count} 颗球的锁（保留在球阵，下次消除掉落）</color>");
+            }
+
+            // 计分：仅统计真正脱离消除的未锁定球（奖励球单独计奖励分）
             int normalCount = 0;
 
             if (bonusManager == null)
                 bonusManager = FindObjectOfType<BonusBallManager>();
 
-            for (int i = 0; i < matchedBalls.Count; i++)
+            for (int i = 0; i < unlockedToDetach.Count; i++)
             {
-                BallView ball = matchedBalls[i];
+                BallView ball = unlockedToDetach[i];
 
                 if (ball == null)
                     continue;
@@ -508,11 +549,14 @@ namespace HexBubble
             if (launcher != null)
                 launcher.InvalidateColorCache();
 
-            detachManager.DetachMatchedBalls(
-                grid,
-                matchedBalls,
-                popCenter
-            );
+            if (unlockedToDetach.Count > 0)
+            {
+                detachManager.DetachMatchedBalls(
+                    grid,
+                    unlockedToDetach,
+                    popCenter
+                );
+            }
 
             List<BallView> floating =
                 FindFloatingBalls();
@@ -533,6 +577,10 @@ namespace HexBubble
                     }
                     else
                     {
+                        // 失去全部上方支撑而悬空掉落的锁球，随掉落自动破锁释放
+                        if (fb.IsLocked)
+                            fb.SetLocked(false);
+
                         floatingNormalCount++;
                     }
                 }
