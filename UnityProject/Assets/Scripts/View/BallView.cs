@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using UnityEngine;
 
 namespace HexBubble
@@ -8,6 +9,9 @@ namespace HexBubble
     {
         [SerializeField] private Renderer targetRenderer;
         private Rigidbody body;
+        /// <summary>石头球专用的颜色索引（不参与同色匹配，但可通过打断支撑悬空掉落）。</summary>
+        public const int StoneColorIndex = -2;
+
         public int ColorType { get; private set; } = -1;
         public Rigidbody Body => body;
         public GridPosition GridPosition { get; private set; }
@@ -15,12 +19,19 @@ namespace HexBubble
         public bool IsReleased { get; private set; }
         /// <summary>是否处于锁定障碍状态：首次同色消除只破锁，第二次消除才会掉落。</summary>
         public bool IsLocked { get; private set; }
+        /// <summary>是否为石头球障碍：不可同色三消，需打断上方支撑使其悬空掉落。</summary>
+        public bool IsStone { get; private set; }
 
         private GameObject _lockVisualRoot;
-        private SpriteRenderer _lockSpriteRenderer;
+        private MeshRenderer _lockShellRenderer;
+        private Coroutine _feedbackCoroutine;
 
         private const string LockOverlayResourcePath = "BallLockOverlay";
+        private const string LockShellMaterialResourcePath = "CrystalLockShell";
+        private const string StoneOverlayResourcePath = "BallStoneOverlay";
         private static Sprite _sharedLockOverlaySprite;
+        private static Sprite _sharedStoneOverlaySprite;
+        private static Material _sharedCrystalShellMaterial;
 
         private string _cachedParentName;
 
@@ -42,6 +53,14 @@ namespace HexBubble
         {
             GridPosition = position;
             HasGridPosition = true;
+            if (IsStone)
+            {
+                // 按行列给每颗石头球一个稳定的 3D 朝向，让相邻石球的裂纹各不相同，掉落滚动时自然旋转
+                float rx = ((position.Row * 53 + position.Col * 97) % 360);
+                float ry = ((position.Row * 131 + position.Col * 41) % 360);
+                float rz = ((position.Row * 29 + position.Col * 73) % 360);
+                transform.localRotation = Quaternion.Euler(rx, ry, rz);
+            }
         }
 
         public void ClearGridPosition()
@@ -51,11 +70,114 @@ namespace HexBubble
 
         public void MarkReleased()
         {
+            StopFeedbackRoutine();
             IsReleased = true;
             SetLocked(false);
+            SetStone(false);
+            transform.localRotation = Quaternion.identity;
         }
 
-        /// <summary>设置球体的锁定障碍状态并同步 3D 锁链/挂锁视觉表现。</summary>
+        /// <summary>设置石头球障碍状态（材质已升级为真 3D 裂纹岩石 Shader，不再叠 2D 贴图）。</summary>
+        public void SetStone(bool stone)
+        {
+            IsStone = stone;
+            if (stone)
+            {
+                SetLocked(false);
+            }
+        }
+
+        /// <summary>播放锁链破碎时的 Q 弹缩放反馈，提升破锁爽感。</summary>
+        public void PlayLockBreakFeedback()
+        {
+            if (!gameObject.activeInHierarchy)
+                return;
+            StopFeedbackRoutine();
+            _feedbackCoroutine = StartCoroutine(LockBreakPunchRoutine());
+        }
+
+        /// <summary>播放球撞击石头球时的沉重高频震动反馈。</summary>
+        public void PlayStoneHitFeedback()
+        {
+            if (!gameObject.activeInHierarchy)
+                return;
+            StopFeedbackRoutine();
+            _feedbackCoroutine = StartCoroutine(StoneHitWobbleRoutine());
+        }
+
+        private void StopFeedbackRoutine()
+        {
+            if (_feedbackCoroutine != null)
+            {
+                StopCoroutine(_feedbackCoroutine);
+                _feedbackCoroutine = null;
+            }
+        }
+
+        private IEnumerator LockBreakPunchRoutine()
+        {
+            Vector3 baseScale = transform.localScale;
+            const float duration = 0.24f;
+            float elapsed = 0f;
+            while (elapsed < duration)
+            {
+                elapsed += Time.deltaTime;
+                float t = Mathf.Clamp01(elapsed / duration);
+                // 迅速弹大到 1.24 倍再回弹收稳
+                float wave = Mathf.Sin(t * Mathf.PI * 1.5f) * (1f - t);
+                float mul = 1f + wave * 0.26f;
+                transform.localScale = baseScale * mul;
+                yield return null;
+            }
+            transform.localScale = baseScale;
+            _feedbackCoroutine = null;
+        }
+
+        private IEnumerator StoneHitWobbleRoutine()
+        {
+            Vector3 basePos = transform.position;
+            const float duration = 0.22f;
+            float elapsed = 0f;
+            while (elapsed < duration)
+            {
+                if (!HasGridPosition || IsReleased)
+                    yield break;
+                elapsed += Time.deltaTime;
+                float t = Mathf.Clamp01(elapsed / duration);
+                float decay = 1f - t;
+                float dx = Mathf.Sin(t * Mathf.PI * 8f) * 0.085f * decay;
+                transform.position = basePos + new Vector3(dx, 0f, 0f);
+                yield return null;
+            }
+            if (HasGridPosition && !IsReleased)
+                transform.position = basePos;
+            _feedbackCoroutine = null;
+        }
+
+        public static Sprite ResolveStoneOverlaySprite()
+        {
+            if (_sharedStoneOverlaySprite != null)
+                return _sharedStoneOverlaySprite;
+
+            _sharedStoneOverlaySprite = Resources.Load<Sprite>(StoneOverlayResourcePath);
+            if (_sharedStoneOverlaySprite == null)
+            {
+                Texture2D tex = Resources.Load<Texture2D>(StoneOverlayResourcePath);
+                if (tex != null)
+                {
+                    _sharedStoneOverlaySprite = Sprite.Create(
+                        tex,
+                        new Rect(0f, 0f, tex.width, tex.height),
+                        new Vector2(0.5f, 0.5f),
+                        100f);
+                    _sharedStoneOverlaySprite.name = "BallStoneOverlay(Runtime)";
+                }
+            }
+
+            return _sharedStoneOverlaySprite;
+        }
+
+        /// <summary>设置球体的锁定障碍状态并同步真 3D 透明冰晶保护壳表现。</summary>
         public void SetLocked(bool locked)
         {
             IsLocked = locked;
@@ -86,53 +208,54 @@ namespace HexBubble
             if (_lockVisualRoot != null)
                 return;
 
-            Sprite overlaySprite = ResolveLockOverlaySprite();
-            if (overlaySprite == null)
-            {
-                Debug.LogWarning("[BallView] 找不到 Resources/BallLockOverlay.png，锁链障碍将不可见。");
+            MeshFilter srcFilter = GetComponentInChildren<MeshFilter>();
+            if (srcFilter == null || srcFilter.sharedMesh == null)
                 return;
-            }
 
-            _lockVisualRoot = new GameObject("LockObstacleVisual");
+            Material shellMat = ResolveCrystalShellMaterial();
+            if (shellMat == null)
+                return;
+
+            // 真 3D 透明水晶/冰晶保护壳：直接复用球体 3D 网格套在外部 1.11 倍处，零贴纸感 + GPU Instancing 合批
+            _lockVisualRoot = new GameObject("CrystalLockShellVisual");
+            _lockVisualRoot.layer = gameObject.layer;
             _lockVisualRoot.transform.SetParent(transform, false);
             _lockVisualRoot.transform.localPosition = Vector3.zero;
             _lockVisualRoot.transform.localRotation = Quaternion.identity;
-            _lockVisualRoot.transform.localScale = Vector3.one;
+            _lockVisualRoot.transform.localScale = Vector3.one * 1.11f;
 
-            GameObject spriteObj = new GameObject("LockOverlay");
-            spriteObj.layer = gameObject.layer;
-            spriteObj.transform.SetParent(_lockVisualRoot.transform, false);
-            spriteObj.transform.localPosition = new Vector3(0f, 0f, -0.42f);
-            spriteObj.transform.localRotation = Quaternion.identity;
-            // 球半径 0.5（SphereCollider m_Radius=0.5），原图 512px，
-            // 这里控制在略大于球的尺寸，让锁链完整包裹球体且不遮住球色太多。
-            spriteObj.transform.localScale = Vector3.one * 1.05f;
+            MeshFilter mf = _lockVisualRoot.AddComponent<MeshFilter>();
+            mf.sharedMesh = srcFilter.sharedMesh;
 
-            _lockSpriteRenderer = spriteObj.AddComponent<SpriteRenderer>();
-            _lockSpriteRenderer.sprite = overlaySprite;
-            _lockSpriteRenderer.color = Color.white;
-            _lockSpriteRenderer.sortingOrder = 10;
-            _lockSpriteRenderer.sharedMaterial = EnsureLockSpriteMaterial(_lockSpriteRenderer.sharedMaterial);
+            _lockShellRenderer = _lockVisualRoot.AddComponent<MeshRenderer>();
+            _lockShellRenderer.sharedMaterial = shellMat;
+            _lockShellRenderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            _lockShellRenderer.receiveShadows = false;
 
             _lockVisualRoot.SetActive(false);
         }
 
-        private static Material EnsureLockSpriteMaterial(Material defaultMaterial)
+        private static Material ResolveCrystalShellMaterial()
         {
-            // 使用 Sprites/Default 渲染（支持透明），并放到透明队列，确保在球体之后绘制
-            Shader shader = Shader.Find("Sprites/Default");
-            if (shader == null)
-                return defaultMaterial;
+            if (_sharedCrystalShellMaterial != null)
+                return _sharedCrystalShellMaterial;
 
-            Material mat = new Material(shader);
-            mat.name = "BallLockOverlayMat(Runtime)";
-            mat.renderQueue = 3000;
-            if (mat.HasProperty("_ZWrite"))
-                mat.SetInt("_ZWrite", 0);
-            return mat;
+            _sharedCrystalShellMaterial = Resources.Load<Material>(LockShellMaterialResourcePath);
+            if (_sharedCrystalShellMaterial == null)
+            {
+                Shader shader = Shader.Find("Custom/CrystalLockShell");
+                if (shader != null)
+                {
+                    _sharedCrystalShellMaterial = new Material(shader);
+                    _sharedCrystalShellMaterial.name = "CrystalLockShell(Runtime)";
+                    _sharedCrystalShellMaterial.enableInstancing = true;
+                }
+            }
+
+            return _sharedCrystalShellMaterial;
         }
 
-        private static Sprite ResolveLockOverlaySprite()
+        public static Sprite ResolveLockOverlaySprite()
         {
             if (_sharedLockOverlaySprite != null)
                 return _sharedLockOverlaySprite;

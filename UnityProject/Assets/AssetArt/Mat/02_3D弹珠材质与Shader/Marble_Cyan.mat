@@ -15,7 +15,7 @@ Material:
   m_InvalidKeywords:
   - _USEVIEWSPACELIGHT_ON
   m_LightmapFlags: 4
-  m_EnableInstancingVariants: 0
+  m_EnableInstancingVariants: 1
   m_DoubleSidedGI: 0
   m_CustomRenderQueue: -1
   stringTagMap: {}
@@ -26,12 +26,19 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
+    - _BottomAO: 0.32
+    - _RimIntensity: 0.32
+    - _GlossReflection: 1.05
+    - _BounceIntensity: 0.48
+    - _EdgeDarkening: 0.34
+    - _ShadowSharpness: 1.28
+    - _DiffuseWrap: 0.62
     - _CrystalFactor: 0.65
     - _MetallicFactor: 0
     m_Colors:
-    - _BottomAOColor: {r: 0.03, g: 0.18, b: 0.35, a: 1}
-    - _Color: {r: 0.18, g: 0.72, b: 0.92, a: 1}
-    - _RimColor: {r: 0.58, g: 0.9, b: 1, a: 1}
-    - _ShadowColor: {r: 0, g: 0.10700039, b: 0.6037736, a: 1}
+    - _BottomAOColor: {r: 0.040, g: 0.260, b: 0.280, a: 1.0}
+    - _Color: {r: 0.160, g: 0.830, b: 0.760, a: 1.0}
+    - _RimColor: {r: 0.640, g: 0.980, b: 0.920, a: 1.0}
+    - _ShadowColor: {r: 0.050, g: 0.440, b: 0.480, a: 1.0}
     - _SpecColor1: {r: 1, g: 1, b: 1, a: 1}
   m_BuildTextureStacks: []

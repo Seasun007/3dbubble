@@ -78,17 +78,21 @@ namespace HexBubble
 
             if (isBonus)
             {
+#if UNITY_EDITOR
                 Debug.Log(
                     $"<color=yellow>[篮子] 收集奖励球: {ball.name}</color>");
+#endif
 
                 if (bonusManager != null)
                     bonusManager.ReportBonusCleared(ball);
             }
+#if UNITY_EDITOR
             else
             {
                 Debug.Log(
                     $"<color=green>[篮子] 收集球: {ball.name}</color>");
             }
+#endif
 
             BallCollected?.Invoke(ball.transform.position);
             if (!isBonus)

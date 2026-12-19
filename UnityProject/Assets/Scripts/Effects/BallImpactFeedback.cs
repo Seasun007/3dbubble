@@ -5,11 +5,6 @@ namespace HexBubble
 {
     /// <summary>
     /// 打击感统一反馈控制器（自动创建单例，无需手动改场景）。
-    ///
-    /// 负责三类非破坏性反馈：
-    ///   1. 相机微震（LateUpdate 差值叠加，绝不造成相机位置漂移）
-    ///   2. 安全微顿帧（仅在 Playing 且未暂停时触发，极短促）
-    ///   3. 球阵受击震波与吸附 Q 弹缩放（基于 BallGrid 权威位置做弹簧偏移）
     /// </summary>
     public class BallImpactFeedback : MonoBehaviour
     {
@@ -36,6 +31,10 @@ namespace HexBubble
         private float shakeDuration;
         private float shakeElapsed;
         private float shakeSeed;
+
+        private Vector3 kickOffset;
+        private float kickDuration;
+        private float kickElapsed;
 
         private bool hitstopActive;
         private float hitstopRemaining;
@@ -98,13 +97,29 @@ namespace HexBubble
                 instance = null;
         }
 
-        // --------------------------------------------------------------
-        // 对外反馈接口
-        // --------------------------------------------------------------
-
         public void PlayLaunchFeedback()
         {
-            AddShake(0.025f, 0.10f);
+            PlayLaunchFeedback(Vector3.up);
+        }
+
+        public void PlayLaunchFeedback(Vector3 launchWorldDir)
+        {
+            AddShake(0.055f, 0.12f);
+
+            Vector3 recoilDir = launchWorldDir.sqrMagnitude > 0.0001f
+                ? -launchWorldDir.normalized
+                : Vector3.down;
+            AddDirectionalKick(recoilDir, 0.09f, 0.13f);
+        }
+
+        private void AddDirectionalKick(Vector3 worldDir, float amplitude, float duration)
+        {
+            if (amplitude <= 0f || duration <= 0f)
+                return;
+
+            kickOffset = worldDir.normalized * Mathf.Min(maxShakeOffset, amplitude);
+            kickDuration = duration;
+            kickElapsed = 0f;
         }
 
         public void PlayWallBounceFeedback()
@@ -137,7 +152,6 @@ namespace HexBubble
                 Vector3 slotWorld = grid.GetWorldPosition(attachedBall.GridPosition);
                 Vector3 snapOffset = collisionPos - slotWorld;
 
-                // 若碰撞点与目标格之间距离合理，执行平滑磁吸拉入动画，避免瞬移感
                 if (snapOffset.sqrMagnitude > gridSpacing * gridSpacing * 9f)
                     snapOffset = Vector3.ClampMagnitude(snapOffset, gridSpacing * 1.5f);
 
@@ -189,8 +203,6 @@ namespace HexBubble
             float hitstop = Mathf.Lerp(0.024f, 0.046f, comboFactor);
             TriggerHitstop(hitstop);
             GameAudioManager.PlayMatchPop(matchedCount);
-
-            // 消除瞬间会有掉落球在剩余球阵表面滚落，不再对周围剩余球做位置/缩放震波，避免干扰掉落轨。
         }
 
         public void PlayFloatingFeedback(int floatingCount)
@@ -228,10 +240,6 @@ namespace HexBubble
             CancelHitstop();
         }
 
-        // --------------------------------------------------------------
-        // 内部驱动
-        // --------------------------------------------------------------
-
         private void AddShake(float amplitude, float duration)
         {
             if (amplitude <= 0f || duration <= 0f)
@@ -252,7 +260,6 @@ namespace HexBubble
             if (!enableHitstop || duration <= 0f)
                 return;
 
-            // 处于暂停或非 Playing 状态时绝不介入 timeScale
             if (Time.timeScale <= 0f)
                 return;
 
@@ -278,7 +285,6 @@ namespace HexBubble
             hitstopActive = false;
             hitstopRemaining = 0f;
 
-            // 只有在仍由本组件持有低 timeScale 时才恢复，避免误恢复外部暂停
             if (Time.timeScale > 0f && Time.timeScale < 0.99f)
                 Time.timeScale = 1f;
         }
@@ -355,7 +361,6 @@ namespace HexBubble
             if (ball == null || grid == null)
                 return;
 
-            // 若同一颗球已有未结束的反馈，复用其原始缩放，避免叠加放大失真
             Vector3 baseScale = ball.transform.localScale;
             for (int i = 0; i < activePunches.Count; i++)
             {
@@ -390,7 +395,6 @@ namespace HexBubble
             if (!hitstopActive)
                 return;
 
-            // 若外部已切为暂停（timeScale == 0），立刻放弃顿帧控制权
             if (Time.timeScale <= 0f)
             {
                 hitstopActive = false;
@@ -418,29 +422,41 @@ namespace HexBubble
             if (targetCamera == null)
                 return;
 
-            // 先扣掉上一帧施加的偏移，再叠加本帧偏移，保证无累积漂移
             if (lastAppliedCamOffset.sqrMagnitude > 0f)
             {
                 targetCamera.transform.position -= lastAppliedCamOffset;
                 lastAppliedCamOffset = Vector3.zero;
             }
 
-            if (shakeDuration <= 0f || shakeElapsed >= shakeDuration || shakeAmplitude <= 0.0001f)
+            Vector3 totalOffset = Vector3.zero;
+
+            if (shakeDuration > 0f && shakeElapsed < shakeDuration && shakeAmplitude > 0.0001f)
+            {
+                shakeElapsed += Time.unscaledDeltaTime;
+                float t = Mathf.Clamp01(shakeElapsed / shakeDuration);
+                float decay = (1f - t) * (1f - t);
+
+                float phase = shakeElapsed * shakeFrequency + shakeSeed;
+                float ox = (Mathf.Sin(phase) + 0.5f * Mathf.Sin(phase * 2.13f)) * 0.66f;
+                float oy = (Mathf.Cos(phase * 1.17f) + 0.5f * Mathf.Cos(phase * 2.41f)) * 0.66f;
+
+                Vector3 localOffset = new Vector3(ox, oy, 0f) * (shakeAmplitude * decay);
+                totalOffset += targetCamera.transform.TransformVector(localOffset);
+            }
+
+            if (kickDuration > 0f && kickElapsed < kickDuration && kickOffset.sqrMagnitude > 0.00001f)
+            {
+                kickElapsed += Time.unscaledDeltaTime;
+                float kt = Mathf.Clamp01(kickElapsed / kickDuration);
+                float kickCurve = Mathf.Sin(kt * Mathf.PI) * Mathf.Exp(-3.2f * kt);
+                totalOffset += kickOffset * (kickCurve * 1.8f);
+            }
+
+            if (totalOffset.sqrMagnitude <= 0.000001f)
                 return;
 
-            shakeElapsed += Time.unscaledDeltaTime;
-            float t = Mathf.Clamp01(shakeElapsed / shakeDuration);
-            float decay = (1f - t) * (1f - t);
-
-            float phase = shakeElapsed * shakeFrequency + shakeSeed;
-            float ox = (Mathf.Sin(phase) + 0.5f * Mathf.Sin(phase * 2.13f)) * 0.66f;
-            float oy = (Mathf.Cos(phase * 1.17f) + 0.5f * Mathf.Cos(phase * 2.41f)) * 0.66f;
-
-            Vector3 localOffset = new Vector3(ox, oy, 0f) * (shakeAmplitude * decay);
-            Vector3 worldOffset = targetCamera.transform.TransformVector(localOffset);
-
-            targetCamera.transform.position += worldOffset;
-            lastAppliedCamOffset = worldOffset;
+            targetCamera.transform.position += totalOffset;
+            lastAppliedCamOffset = totalOffset;
         }
 
         private void RestoreCameraOffset()
@@ -500,7 +516,6 @@ namespace HexBubble
 
                 if (entry.isMagneticSnap)
                 {
-                    // 前 42% 时长迅速磁吸拉入目标格，随后以阻尼弹簧压紧回弹
                     const float pullSplit = 0.42f;
                     if (u < pullSplit)
                     {
@@ -524,7 +539,6 @@ namespace HexBubble
                 }
                 else
                 {
-                    // 阻尼正弦回弹：先推开/挤压，再快速弹回
                     float posWave = Mathf.Sin(u * Mathf.PI * 2f) * Mathf.Exp(-4.5f * u);
                     float scaleWave = Mathf.Sin(u * Mathf.PI * 2.5f) * Mathf.Exp(-5.5f * u) * (1f - u);
 

@@ -14,6 +14,8 @@ namespace HexBubble
         public List<int> grid;
         /// <summary>可选：锁链障碍掩码（与 grid 等长，1=该格球初始被锁住，0=普通未锁定；留空或缺失则全部不锁定）。</summary>
         public List<int> lockedGrid;
+        /// <summary>可选：石头球障碍掩码（与 grid 等长，1=该格为石头球，0=普通球；留空或缺失则无石头球）。</summary>
+        public List<int> stoneGrid;
 
         public int GetCell(int x, int y)
         {
@@ -44,6 +46,31 @@ namespace HexBubble
             }
 
             lockedGrid[y * width + x] = locked ? 1 : 0;
+        }
+
+        public bool IsCellStone(int x, int y)
+        {
+            if (stoneGrid == null || x < 0 || x >= width || y < 0 || y >= height)
+                return false;
+
+            int idx = y * width + x;
+            return idx >= 0 && idx < stoneGrid.Count && stoneGrid[idx] > 0;
+        }
+
+        public void SetCellStone(int x, int y, bool stone)
+        {
+            if (x < 0 || x >= width || y < 0 || y >= height)
+                return;
+
+            int total = width * height;
+            if (stoneGrid == null || stoneGrid.Count != total)
+            {
+                stoneGrid = new List<int>(total);
+                for (int i = 0; i < total; i++)
+                    stoneGrid.Add(0);
+            }
+
+            stoneGrid[y * width + x] = stone ? 1 : 0;
         }
     }
 
@@ -105,7 +132,7 @@ namespace HexBubble
             return EstimateCore(
                 data.height,
                 data.width,
-                (r, c) => data.GetCell(c, r),
+                (r, c) => data.IsCellStone(c, r) ? BallView.StoneColorIndex : data.GetCell(c, r),
                 (r, c) => data.IsCellLocked(c, r),
                 (pos, buf) => HexGridNeighbor.GetNeighbors(pos, buf, 0),
                 difficultyMultiplier,
@@ -196,9 +223,10 @@ namespace HexBubble
                               * colorFactor
                               * Mathf.Max(0.1f, difficultyMultiplier);
 
-            // 锁链障碍球需要二次消除，按锁球数量给予温和的额外弹药补偿
+            // 锁链障碍球需要二次消除，但玩家可通过打断下方支撑整片震落；
+            // 因此仅给克制且封顶的少量补偿（最多 +8 发），保持后期关卡对道具与复活的强需求
             if (lockedBallCount > 0)
-                estimated += lockedBallCount * 0.16f;
+                estimated += Mathf.Min(8f, lockedBallCount * 0.055f);
 
             int total = Mathf.CeilToInt(estimated) + Mathf.Max(0, extraBuffer);
             return Mathf.Max(Mathf.Max(1, minShots), total);

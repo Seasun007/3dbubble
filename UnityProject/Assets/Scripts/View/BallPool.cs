@@ -13,6 +13,7 @@ namespace HexBubble
         // 新增：掉落管理器引用
         [SerializeField] private BallDetachManager detachManager;
 
+        private static Material _sharedStoneMaterial;
         private Queue<BallView> pool = new Queue<BallView>();
 
         private void Awake()
@@ -87,10 +88,15 @@ namespace HexBubble
             if (col != null)
                 col.enabled = true;
 
-            // 应用颜色
+            // 应用颜色（石头球走专用哑光石材 + 裂纹贴图）
             Material mat = null;
+            bool isStone = colorIndex == BallView.StoneColorIndex;
 
-            if (colorConfig != null &&
+            if (isStone)
+            {
+                mat = ResolveStoneMaterial();
+            }
+            else if (colorConfig != null &&
                 colorIndex >= 0 &&
                 colorConfig.colors.Count > colorIndex)
             {
@@ -99,9 +105,17 @@ namespace HexBubble
 
             view.Initialize(colorIndex, mat);
             view.SetLocked(false);
+            view.SetStone(isStone);
             view.transform.localScale = Vector3.one;
 
             return view;
+        }
+
+        private static Material ResolveStoneMaterial()
+        {
+            if (_sharedStoneMaterial == null)
+                _sharedStoneMaterial = Resources.Load<Material>("Marble_Stone");
+            return _sharedStoneMaterial;
         }
 
         /// <summary>

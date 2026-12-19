@@ -1,4 +1,3 @@
-
 using UnityEngine;
 using System.Collections;
 using System.Collections.Generic;
@@ -90,12 +89,18 @@ namespace HexBubble
         [SerializeField] private float launchHeightOffset = 0.5f;
 
         [Header("Launch Feedback")]
-        [SerializeField, Min(0f)] private float launchRecoilDistance = 0.16f;
-        [SerializeField, Min(0.01f)] private float launchRecoilDuration = 0.15f;
+        [SerializeField, Min(0f)] private float launchRecoilDistance = 0.28f;
+        [SerializeField, Min(0.01f)] private float launchRecoilDuration = 0.18f;
 
         [Header("Safety Sync")]
         [Tooltip("掉落球尚未离开球阵区域或球阵正在前移对齐时，暂缓发射下一球，避免球阵移动与掉落/发射冲突")]
         [SerializeField] private bool waitGridClearBeforeShoot = true;
+
+        [Tooltip("掉落球离开球阵最底排多少个球径后，即可提前发射下一颗")]
+        [SerializeField, Min(0f)] private float fallClearanceDiameters = 2.0f;
+
+        [Tooltip("单批掉落球最多阻塞发射多久（秒），超时自动放行防止卡顿")]
+        [SerializeField, Min(0.1f)] private float maxFallBlockSeconds = 0.6f;
 
         [Header("Prop Settings")]
         [Tooltip("彩虹球开启后，主发射球每隔多少秒自动切换一次颜色")]
@@ -125,13 +130,14 @@ namespace HexBubble
 
         private Vector3 muzzleRestLocalPos;
         private bool hasMuzzleRestPos;
+        private Vector3 muzzleRestLocalScale;
+        private bool hasMuzzleRestScale;
         private Vector3 muzzleRecoilOffset;
         private float muzzleRecoilTimer;
 
         private Queue<BallView> waitingBalls =
             new Queue<BallView>();
 
-        // 颜色权重缓存，避免每发球都遍历整张球阵
         private readonly Dictionary<int, int> colorCounts =
             new Dictionary<int, int>();
 
@@ -161,37 +167,26 @@ namespace HexBubble
 
         private bool IsBlockedByGridOrFalls()
         {
-            if (grid != null && grid.IsShifting)
+            // 情况二：正在前移、待前移，或最前排已空，立刻锁死发射，杜绝抢发
+            if (grid != null && grid.ShouldBlockNewShotForShift)
                 return true;
 
             if (!waitGridClearBeforeShoot)
                 return false;
 
-            if (grid != null && grid.HasPendingForwardShift)
-                return true;
-
-            if (detachManager == null)
-                detachManager = FindObjectOfType<BallDetachManager>();
-
-            return detachManager != null && detachManager.HasActiveFalls;
+            // 情况一：普通消除，掉落球离开球阵安全距离即可发射
+            return BallFallController.HasFallerNearGrid(
+                grid,
+                GetProjectileCollisionRadius(),
+                fallClearanceDiameters,
+                maxFallBlockSeconds
+            );
         }
 
-        /// <summary>是否还有剩余弹药。</summary>
         public bool HasAmmo => remainingShots > 0;
-
-        /// <summary>剩余弹药数量，供 UI 显示。</summary>
         public int RemainingShots => remainingShots;
-
-        /// <summary>本局初始弹药上限。</summary>
         public int InitialShotCount => activeLevelShotCount > 0 ? activeLevelShotCount : initialShotCount;
 
-        /// <summary>
-        /// 当前主球（即将发射的那颗）的颜色索引。
-        /// 取不到时返回 -1，调用方应自行决定兜底颜色
-        /// （注意 -1 同时也是奖励球的 BonusColorIndex，
-        ///  但奖励球永远不会进入发射队列，所以这里不会有歧义）。
-        /// 供瞄准线按球色染色使用。
-        /// </summary>
         public int CurrentBallColorType
         {
             get
@@ -200,17 +195,10 @@ namespace HexBubble
                     return -1;
 
                 BallView mainBall = waitingBalls.Peek();
-
                 return mainBall != null ? mainBall.ColorType : -1;
             }
         }
 
-        /// <summary>
-        /// 按颜色索引取该颜色的代表色。
-        /// 优先从球池的 BallColorConfig 里取材质主色，
-        /// 这样瞄准线颜色和球体颜色永远一致。
-        /// 索引 &lt; 0 时返回 false，由调用方使用兜底色。
-        /// </summary>
         public bool TryGetColorOfType(int colorType, out Color color)
         {
             color = Color.white;
@@ -221,15 +209,7 @@ namespace HexBubble
             return pool.TryGetColorOfType(colorType, out color);
         }
 
-        /// <summary>
-        /// 是否有一发球正在飞行 / 尚未结算。
-        /// 供 GameFlow 判断「弹药耗尽」时避免误判。
-        /// </summary>
         public bool IsRoundResolving => !ready || isAnimatingQueue;
-
-        /// <summary>
-        /// 当前是否有一发发射球仍在飞行碰撞结算中（不含发射后待机队列切换动画）。
-        /// </summary>
         public bool IsProjectileInFlight => !ready && !isAnimatingQueue;
 
         private void Awake()
@@ -246,6 +226,8 @@ namespace HexBubble
             {
                 muzzleRestLocalPos = muzzle.localPosition;
                 hasMuzzleRestPos = true;
+                muzzleRestLocalScale = muzzle.localScale;
+                hasMuzzleRestScale = true;
             }
         }
 
@@ -260,22 +242,32 @@ namespace HexBubble
             float duration = Mathf.Max(0.01f, launchRecoilDuration);
             float t = 1f - Mathf.Clamp01(muzzleRecoilTimer / duration);
 
-            // 快速后坐后以过冲小弹簧回位
-            float spring = 1f - Mathf.Pow(1f - t, 3f);
+            // 快速后坐后带轻微过冲回弹（比纯三次方缓动更有弹性）
+            float spring = 1f - Mathf.Exp(-7.5f * t) * Mathf.Cos(t * Mathf.PI * 1.6f);
             muzzle.localPosition = Vector3.LerpUnclamped(
                 muzzleRestLocalPos + muzzleRecoilOffset,
                 muzzleRestLocalPos,
                 spring
             );
 
+            if (hasMuzzleRestScale)
+            {
+                // 出膛瞬间炮口轻微压扁变宽，随后弹回原状
+                float squash = Mathf.Exp(-9f * t) * Mathf.Cos(t * Mathf.PI * 1.4f);
+                muzzle.localScale = Vector3.Scale(
+                    muzzleRestLocalScale,
+                    new Vector3(1f + 0.14f * squash, 1f - 0.16f * squash, 1f + 0.08f * squash)
+                );
+            }
+
             if (muzzleRecoilTimer <= 0f)
+            {
                 muzzle.localPosition = muzzleRestLocalPos;
+                if (hasMuzzleRestScale)
+                    muzzle.localScale = muzzleRestLocalScale;
+            }
         }
 
-        /// <summary>
-        /// 激活指定道具并强化当前主发射球。
-        /// 若已有其他道具待发，会先退还旧道具再切换，避免误点浪费。
-        /// </summary>
         public bool TryActivateProp(PropType propType)
         {
             if (propType == PropType.None || !CanShoot || waitingBalls.Count == 0)
@@ -298,7 +290,6 @@ namespace HexBubble
             if (!PropSystem.TryConsume(propType, 1))
                 return false;
 
-            // 若切换道具，先退还之前尚未发射的旧道具
             if (activeProp != PropType.None)
             {
                 PropSystem.AddCount(activeProp, 1);
@@ -318,7 +309,6 @@ namespace HexBubble
                 rainbowOriginalColor = -1;
             }
 
-            // 激活瞬间播放一次能量闪光并立刻开启发射球光环
             Color auraCol = Color.white;
             TryGetColorOfType(mainBall.ColorType, out auraCol);
             BallFlightEffects fx = BallFlightEffects.Get();
@@ -333,9 +323,6 @@ namespace HexBubble
             return true;
         }
 
-        /// <summary>
-        /// 清理待发道具状态；refundIfArmed=true 时退还尚未发射的道具次数。
-        /// </summary>
         public void ClearActiveProp(bool refundIfArmed)
         {
             if (activeProp == PropType.None)
@@ -373,7 +360,6 @@ namespace HexBubble
             if (mainBall == null)
                 return;
 
-            // 待发强化球脉动缩放，直观提示当前主球处于道具强化态
             float pulse = 1f + 0.08f * Mathf.Sin(Time.time * 8.5f);
             mainBall.transform.localScale = Vector3.one * (mainBallScale * pulse);
 
@@ -388,7 +374,6 @@ namespace HexBubble
                 }
             }
 
-            // 持续更新主球道具光环的位置与颜色（彩虹球变色时实时同步）
             Color auraCol = Color.white;
             TryGetColorOfType(mainBall.ColorType, out auraCol);
             BallFlightEffects.Get()?.SetLauncherPropAura(
@@ -474,7 +459,6 @@ namespace HexBubble
                         bestAnyBall = b;
                     }
 
-                    // 优先追踪连通数 >= 2 的同色区域，确保发射球命中后必触发消除
                     List<BallView> region = finder.Find(b);
                     if (region != null && region.Count >= 2 && distSq < bestClusterDistSq)
                     {
@@ -489,22 +473,17 @@ namespace HexBubble
 
         private void Start()
         {
-            // 若 LevelManager.Start() 已提前完成初始化，则不再重复生成，避免队列出现多余球
             if (queueInitialized)
                 return;
 
             remainingShots = initialShotCount;
 
-            // 场景中有球阵时直接初始化队列；若等待 LevelManager 加载，则由 LoadLevel 统一触发
             if (grid != null && grid.CountBalls() > 0)
             {
                 InitializeQueueForLevel();
             }
         }
 
-        /// <summary>
-        /// 关卡加载完成后初始化发射队列，确保在球阵与颜色缓存就绪后只生成一次，并按关卡自动匹配弹药数。
-        /// </summary>
         public void InitializeQueueForLevel(int jsonShotCount = 0)
         {
             ClearActiveProp(refundIfArmed: true);
@@ -531,7 +510,6 @@ namespace HexBubble
             }
             else if (autoMatchLevelShotCount && grid != null)
             {
-                // 第 1 关保持温和新手体验；第 2 关起（无连败保护时）整体收紧至卡点挑战节奏，提升道具与复活转化
                 float levelMult = autoShotDifficultyMultiplier;
                 if (activeLevel == 1)
                     levelMult *= 1.15f;
@@ -570,9 +548,6 @@ namespace HexBubble
             UpdateQueueVisuals();
         }
 
-        /// <summary>
-        /// 弹药耗尽后通过观看激励广告复活续命：立刻补充指定发数并重新填满待发队列。
-        /// </summary>
         public void AddExtraShotsAndResume(int extraShots)
         {
             int add = Mathf.Max(1, extraShots);
@@ -596,7 +571,6 @@ namespace HexBubble
                 return;
 
             int randomColor = PickNextColor();
-
             BallView newBall = pool.Get(randomColor);
 
             if (newBall == null)
@@ -609,31 +583,22 @@ namespace HexBubble
             }
 
             Collider col = newBall.GetComponent<Collider>();
-
             if (col != null)
                 col.enabled = false;
 
             newBall.transform.position = muzzle.position;
             newBall.transform.rotation = muzzle.rotation;
             newBall.transform.SetParent(muzzle, true);
-
-            newBall.transform.localScale =
-                Vector3.one * backupBallScale;
+            newBall.transform.localScale = Vector3.one * backupBallScale;
 
             waitingBalls.Enqueue(newBall);
         }
 
-        /// <summary>
-        /// 选择下一发球的颜色。
-        /// 加权模式下按球阵剩余各色球的数量占比抽取：
-        /// 场上剩得多的颜色更容易被发到，已清空的颜色不会再出现。
-        /// </summary>
         private int PickNextColor()
         {
             if (!useWeightedColor || grid == null)
                 return Random.Range(0, Mathf.Max(1, totalColors));
 
-            // 第 2 关起且未处于强力暗保护时，按一定概率从全盘剩余颜色中抽取，增加换球/反弹/道具博弈感
             if (prioritizeExposedFrontColors &&
                 lateLevelFullBoardColorChance > 0f &&
                 activeAssistColorExponent <= 1.01f &&
@@ -651,7 +616,6 @@ namespace HexBubble
                 return Random.Range(0, Mathf.Max(1, totalColors));
 
             float totalWeight = 0f;
-
             for (int i = 0; i < colorKeys.Count; i++)
                 totalWeight += GetWeight(colorCounts[colorKeys[i]]);
 
@@ -659,13 +623,10 @@ namespace HexBubble
                 return colorKeys[Random.Range(0, colorKeys.Count)];
 
             float roll = Random.value * totalWeight;
-
             for (int i = 0; i < colorKeys.Count; i++)
             {
                 int key = colorKeys[i];
-
                 roll -= GetWeight(colorCounts[key]);
-
                 if (roll < 0f)
                     return key;
             }
@@ -692,10 +653,6 @@ namespace HexBubble
             return boardColors.Count > 0 ? boardColors[Random.Range(0, boardColors.Count)] : -1;
         }
 
-        /// <summary>
-        /// 剩余数量越多权重越高，但保留一个最小值，
-        /// 让只剩一两个的稀有颜色也有机会被抽到。
-        /// </summary>
         private float GetWeight(int remaining)
         {
             float baseWeight = Mathf.Max(minColorWeight, remaining);
@@ -705,10 +662,6 @@ namespace HexBubble
             return baseWeight;
         }
 
-        /// <summary>
-        /// 重新统计球阵中可抽颜色剩余数量。
-        /// 优先统计从底部空气可达的「外露前排/缝隙球」；若前排全被奖励球挡住，再退回统计全场普通球。
-        /// </summary>
         private void RefreshColorCache()
         {
             if (!colorCacheDirty)
@@ -720,8 +673,6 @@ namespace HexBubble
 
             if (grid == null)
             {
-                // 此时拿不到球阵，保持脏标记，下次再算，
-                // 否则会缓存一个空结果导致永远发出默认色。
                 colorCacheDirty = true;
                 return;
             }
@@ -731,7 +682,6 @@ namespace HexBubble
                 CollectExposedFrontColors();
             }
 
-            // 兜底：若前排外露球为空（例如全被奖励球遮挡），回退统计全盘普通球
             if (colorKeys.Count == 0)
             {
                 for (int r = 0; r < grid.RowCount; r++)
@@ -807,30 +757,20 @@ namespace HexBubble
             }
         }
 
-        /// <summary>
-        /// 标记颜色缓存失效。消除、吸附、重开关卡后都需要调用。
-        /// </summary>
         public void InvalidateColorCache()
         {
             colorCacheDirty = true;
         }
 
-        /// <summary>
-        /// 更新主球和备选球的静态位置。
-        /// 发射期间和动画期间不更新。
-        /// </summary>
         public void UpdateQueueVisuals()
         {
             if (!ready || isAnimatingQueue)
                 return;
 
-            Queue<BallView> cleanQueue =
-                new Queue<BallView>();
-
+            Queue<BallView> cleanQueue = new Queue<BallView>();
             while (waitingBalls.Count > 0)
             {
                 BallView ball = waitingBalls.Dequeue();
-
                 if (ball != null)
                     cleanQueue.Enqueue(ball);
             }
@@ -844,46 +784,30 @@ namespace HexBubble
 
             if (balls.Length > 0 && balls[0] != null)
             {
-                balls[0].transform.position =
-                    GetLaunchWorldPosition();
-
-                balls[0].transform.localScale =
-                    Vector3.one * mainBallScale;
-
+                balls[0].transform.position = GetLaunchWorldPosition();
+                balls[0].transform.localScale = Vector3.one * mainBallScale;
                 balls[0].name = "MainBall";
             }
 
             if (balls.Length > 1 && balls[1] != null)
             {
-                balls[1].transform.position =
-                    GetBackupWorldPosition();
-
-                balls[1].transform.localScale =
-                    Vector3.one * backupBallScale;
-
+                balls[1].transform.position = GetBackupWorldPosition();
+                balls[1].transform.localScale = Vector3.one * backupBallScale;
                 balls[1].name = "BackupBall";
             }
         }
 
-        /// <summary>
-        /// 获取备选球位置。
-        /// </summary>
         private Vector3 GetBackupWorldPosition()
         {
-            return muzzle.position +
-                   muzzle.TransformVector(backupBallOffset);
+            return muzzle.position + muzzle.TransformVector(backupBallOffset);
         }
 
-        /// <summary>
-        /// 检查是否点中主球。
-        /// </summary>
         public bool IsPointerOnMainBall(Vector2 screenPos)
         {
             if (!ready || isAnimatingQueue || waitingBalls.Count == 0)
                 return false;
 
             BallView mainBall = waitingBalls.Peek();
-
             if (mainBall == null)
                 return false;
 
@@ -897,9 +821,6 @@ namespace HexBubble
             return Vector2.Distance(screenPos, screenPt) < threshold;
         }
 
-        /// <summary>
-        /// 检查是否点中备选球。
-        /// </summary>
         public bool IsPointerOnBackupBall(Vector2 screenPos)
         {
             if (!ready || isAnimatingQueue || waitingBalls.Count < 2)
@@ -936,28 +857,18 @@ namespace HexBubble
             return basePxAt1080p * Mathf.Max(0.5f, scale);
         }
 
-        /// <summary>
-        /// 手动交换主球和备选球。
-        /// </summary>
         public void SwapQueue()
         {
-            if (!ready ||
-                isAnimatingQueue ||
-                waitingBalls.Count < 2)
-            {
+            if (!ready || isAnimatingQueue || waitingBalls.Count < 2)
                 return;
-            }
 
-            // 交换主/备球前先取消已激活的道具并退还次数、恢复原色与清除光环，避免状态串球
             ClearActiveProp(refundIfArmed: true);
 
             BallView[] ballsArray = waitingBalls.ToArray();
-
             BallView mainBall = ballsArray[0];
             BallView backupBall = ballsArray[1];
 
             waitingBalls.Clear();
-
             waitingBalls.Enqueue(backupBall);
             waitingBalls.Enqueue(mainBall);
 
@@ -966,71 +877,43 @@ namespace HexBubble
             QueueSwapped?.Invoke();
         }
 
-        /// <summary>
-        /// 发射主球。
-        /// 发射后主球位置保持空白。
-        /// </summary>
         public bool TryShoot(int indexToShoot, Vector2 direction)
         {
-            if (!CanShoot ||
-                direction.sqrMagnitude < 0.0001f)
-            {
+            if (!CanShoot || direction.sqrMagnitude < 0.0001f)
                 return false;
-            }
 
             UpdateQueueVisuals();
 
-            if (indexToShoot < 0 ||
-                indexToShoot >= waitingBalls.Count)
-            {
+            if (indexToShoot < 0 || indexToShoot >= waitingBalls.Count)
                 return false;
-            }
 
             BallView[] ballsArray = waitingBalls.ToArray();
-
             BallView projectile = ballsArray[indexToShoot];
 
             if (projectile == null)
                 return false;
 
             waitingBalls.Clear();
-
             for (int i = 0; i < ballsArray.Length; i++)
             {
-                if (i != indexToShoot &&
-                    ballsArray[i] != null)
-                {
+                if (i != indexToShoot && ballsArray[i] != null)
                     waitingBalls.Enqueue(ballsArray[i]);
-                }
             }
 
             projectile.transform.SetParent(null);
-
-            projectile.transform.position =
-                GetLaunchWorldPosition();
-
-            projectile.transform.localScale =
-                Vector3.one * mainBallScale;
+            projectile.transform.position = GetLaunchWorldPosition();
+            projectile.transform.localScale = Vector3.one * mainBallScale;
 
             Collider col = projectile.GetComponent<Collider>();
-
             if (col != null)
                 col.enabled = true;
 
-            ProjectileController controller =
-                projectile.GetComponent<ProjectileController>();
-
+            ProjectileController controller = projectile.GetComponent<ProjectileController>();
             if (controller == null)
-            {
-                controller =
-                    projectile.gameObject.AddComponent<ProjectileController>();
-            }
+                controller = projectile.gameObject.AddComponent<ProjectileController>();
 
             Vector3 launchWorldPos = GetLaunchWorldPosition();
-            Vector2 muzzleLocal =
-                planeController.WorldToPlane(
-                    launchWorldPos
-                );
+            Vector2 muzzleLocal = planeController.WorldToPlane(launchWorldPos);
 
             Vector2 dirNorm = direction.normalized;
             PropType shotProp = activeProp;
@@ -1103,9 +986,6 @@ namespace HexBubble
             TriggerLaunchFeedback(projectile, muzzleLocal, dirNorm, launchWorldPos);
 
             remainingShots--;
-
-            // 锁定队列视觉。
-            // 不移动备选球，主球位置保持空白。
             ready = false;
             ShotFired?.Invoke();
 
@@ -1148,7 +1028,7 @@ namespace HexBubble
                 GetProjectileCollisionRadius()
             );
 
-            BallImpactFeedback.Get().PlayLaunchFeedback();
+            BallImpactFeedback.Get().PlayLaunchFeedback(worldDir);
             GameAudioManager.PlayShoot();
         }
 
@@ -1157,11 +1037,10 @@ namespace HexBubble
             muzzleRecoilTimer = 0f;
             if (muzzle != null && hasMuzzleRestPos)
                 muzzle.localPosition = muzzleRestLocalPos;
+            if (muzzle != null && hasMuzzleRestScale)
+                muzzle.localScale = muzzleRestLocalScale;
         }
 
-        /// <summary>
-        /// 发射球完成碰撞处理后调用。
-        /// </summary>
         public void OnRoundResolved()
         {
             if (isAnimatingQueue)
@@ -1169,10 +1048,7 @@ namespace HexBubble
 
             ready = false;
 
-            // 仅补充剩余弹药所需的队列数量，避免最后一发或无弹药时多生成废球
-            // 已生成的待发射球颜色保持不变，不在回合结算时中途改色
             int desiredCount = Mathf.Min(2, Mathf.Max(0, remainingShots));
-
             while (waitingBalls.Count < desiredCount)
             {
                 SpawnBallToQueue();
@@ -1191,17 +1067,11 @@ namespace HexBubble
                 grid.TryFlushPendingForwardShift();
         }
 
-        /// <summary>
-        /// 发射球未命中时调用。
-        /// </summary>
         public void OnProjectileMiss()
         {
             OnRoundResolved();
         }
 
-        /// <summary>
-        /// 开始队列切换动画。
-        /// </summary>
         private void StartQueueAnimation()
         {
             if (isAnimatingQueue)
@@ -1210,10 +1080,6 @@ namespace HexBubble
             StartCoroutine(AnimateQueueTransition());
         }
 
-        /// <summary>
-        /// 两个球沿圆弧轨迹交换位置。
-        /// 同时完成缩放动画。
-        /// </summary>
         private IEnumerator AnimateQueueTransition()
         {
             BallView[] balls = waitingBalls.ToArray();
@@ -1227,43 +1093,18 @@ namespace HexBubble
             isAnimatingQueue = true;
             ready = false;
 
-            BallView mainBall =
-                balls.Length > 0 ? balls[0] : null;
+            BallView mainBall = balls.Length > 0 ? balls[0] : null;
+            BallView backupBall = balls.Length > 1 ? balls[1] : null;
 
-            BallView backupBall =
-                balls.Length > 1 ? balls[1] : null;
+            Vector3 mainStartPosition = mainBall != null ? mainBall.transform.position : Vector3.zero;
+            Vector3 backupStartPosition = backupBall != null ? backupBall.transform.position : Vector3.zero;
+            Vector3 mainStartScale = mainBall != null ? mainBall.transform.localScale : Vector3.zero;
+            Vector3 backupStartScale = backupBall != null ? backupBall.transform.localScale : Vector3.zero;
 
-            Vector3 mainStartPosition =
-                mainBall != null
-                    ? mainBall.transform.position
-                    : Vector3.zero;
-
-            Vector3 backupStartPosition =
-                backupBall != null
-                    ? backupBall.transform.position
-                    : Vector3.zero;
-
-            Vector3 mainStartScale =
-                mainBall != null
-                    ? mainBall.transform.localScale
-                    : Vector3.zero;
-
-            Vector3 backupStartScale =
-                backupBall != null
-                    ? backupBall.transform.localScale
-                    : Vector3.zero;
-
-            Vector3 mainTargetPosition =
-                GetLaunchWorldPosition();
-
-            Vector3 backupTargetPosition =
-                GetBackupWorldPosition();
-
-            Vector3 mainTargetScale =
-                Vector3.one * mainBallScale;
-
-            Vector3 backupTargetScale =
-                Vector3.one * backupBallScale;
+            Vector3 mainTargetPosition = GetLaunchWorldPosition();
+            Vector3 backupTargetPosition = GetBackupWorldPosition();
+            Vector3 mainTargetScale = Vector3.one * mainBallScale;
+            Vector3 backupTargetScale = Vector3.one * backupBallScale;
 
             if (mainBall != null)
                 mainBall.name = "MainBall";
@@ -1272,68 +1113,29 @@ namespace HexBubble
                 backupBall.name = "BackupBall";
 
             float timer = 0f;
-
-            float duration =
-                Mathf.Max(0.01f, queueAnimationDuration);
-
-            float distance = Vector3.Distance(
-                mainStartPosition,
-                mainTargetPosition
-            );
-
-            float arcHeight =
-                distance * queueArcHeightMultiplier;
-
-            Vector3 arcDirection =
-                queueArcDirection.sqrMagnitude > 0.001f
-                    ? queueArcDirection.normalized
-                    : Vector3.up;
+            float duration = Mathf.Max(0.01f, queueAnimationDuration);
+            float distance = Vector3.Distance(mainStartPosition, mainTargetPosition);
+            float arcHeight = distance * queueArcHeightMultiplier;
+            Vector3 arcDirection = queueArcDirection.sqrMagnitude > 0.001f
+                ? queueArcDirection.normalized
+                : Vector3.up;
 
             while (timer < duration)
             {
                 timer += Time.deltaTime;
-
                 float t = Mathf.Clamp01(timer / duration);
-
-                float smoothT =
-                    Mathf.SmoothStep(0f, 1f, t);
+                float smoothT = Mathf.SmoothStep(0f, 1f, t);
 
                 if (mainBall != null)
                 {
-                    mainBall.transform.position =
-                        GetArcPosition(
-                            mainStartPosition,
-                            mainTargetPosition,
-                            smoothT,
-                            arcHeight,
-                            arcDirection
-                        );
-
-                    mainBall.transform.localScale =
-                        Vector3.Lerp(
-                            mainStartScale,
-                            mainTargetScale,
-                            smoothT
-                        );
+                    mainBall.transform.position = GetArcPosition(mainStartPosition, mainTargetPosition, smoothT, arcHeight, arcDirection);
+                    mainBall.transform.localScale = Vector3.Lerp(mainStartScale, mainTargetScale, smoothT);
                 }
 
                 if (backupBall != null)
                 {
-                    backupBall.transform.position =
-                        GetArcPosition(
-                            backupStartPosition,
-                            backupTargetPosition,
-                            smoothT,
-                            arcHeight,
-                            arcDirection
-                        );
-
-                    backupBall.transform.localScale =
-                        Vector3.Lerp(
-                            backupStartScale,
-                            backupTargetScale,
-                            smoothT
-                        );
+                    backupBall.transform.position = GetArcPosition(backupStartPosition, backupTargetPosition, smoothT, arcHeight, arcDirection);
+                    backupBall.transform.localScale = Vector3.Lerp(backupStartScale, backupTargetScale, smoothT);
                 }
 
                 yield return null;
@@ -1341,29 +1143,20 @@ namespace HexBubble
 
             if (mainBall != null)
             {
-                mainBall.transform.position =
-                    mainTargetPosition;
-
-                mainBall.transform.localScale =
-                    mainTargetScale;
+                mainBall.transform.position = mainTargetPosition;
+                mainBall.transform.localScale = mainTargetScale;
             }
 
             if (backupBall != null)
             {
-                backupBall.transform.position =
-                    backupTargetPosition;
-
-                backupBall.transform.localScale =
-                    backupTargetScale;
+                backupBall.transform.position = backupTargetPosition;
+                backupBall.transform.localScale = backupTargetScale;
             }
 
             isAnimatingQueue = false;
             ready = true;
         }
 
-        /// <summary>
-        /// 根据起点、终点和圆弧高度计算运动位置。
-        /// </summary>
         private Vector3 GetArcPosition(
             Vector3 start,
             Vector3 end,
@@ -1372,18 +1165,11 @@ namespace HexBubble
             Vector3 arcDirection)
         {
             Vector3 position = Vector3.Lerp(start, end, t);
-
-            float arc =
-                Mathf.Sin(t * Mathf.PI) * height;
-
+            float arc = Mathf.Sin(t * Mathf.PI) * height;
             position += arcDirection * arc;
-
             return position;
         }
 
-        /// <summary>
-        /// 主球中心、瞄准线起点、实际发射起点统一使用这个位置。
-        /// </summary>
         public Vector3 GetLaunchWorldPosition()
         {
             Vector3 basePos = muzzle.position;
@@ -1396,69 +1182,45 @@ namespace HexBubble
             return basePos + muzzle.up * launchHeightOffset;
         }
 
-        /// <summary>
-        /// 预测器和实际发射使用相同的碰撞半径。
-        /// </summary>
         public float GetProjectileCollisionRadius()
         {
             return projectileRadius * mainBallScale;
         }
 
-        /// <summary>
-        /// 重开关卡时重置发射器。
-        /// </summary>
         public void ResetForRestart()
         {
             ClearActiveProp(refundIfArmed: true);
-            // 停止队列动画
             StopAllCoroutines();
 
             isAnimatingQueue = false;
             ready = true;
 
-            // 回收等待发射的球
             while (waitingBalls.Count > 0)
             {
                 BallView ball = waitingBalls.Dequeue();
-
-                if (ball != null &&
-                    !ball.IsReleased &&
-                    pool != null)
-                {
+                if (ball != null && !ball.IsReleased && pool != null)
                     pool.Release(ball);
-                }
             }
 
-            // 仅清理当前真正处于飞行中的发射球，避免误回收已吸附进网格的球
-            ProjectileController[] projectiles =
-                FindObjectsOfType<ProjectileController>();
-
+            ProjectileController[] projectiles = FindObjectsOfType<ProjectileController>();
             foreach (ProjectileController projectile in projectiles)
             {
                 if (projectile == null || !projectile.enabled)
                     continue;
 
                 BallView ball = projectile.GetComponent<BallView>();
-
                 projectile.StopProjectile();
 
-                if (ball != null &&
-                    !ball.IsReleased &&
-                    pool != null)
-                {
+                if (ball != null && !ball.IsReleased && pool != null)
                     pool.Release(ball);
-                }
             }
 
             BallFlightEffects.TryGet()?.ClearAll();
             BallImpactFeedback.TryGet()?.ClearAll();
             ResetMuzzleRecoil();
 
-            // 恢复初始发射次数与初始化标记
             remainingShots = InitialShotCount;
             queueInitialized = false;
-
-            // 重开后球色分布已变化，强制重算权重
             InvalidateColorCache();
 
             Debug.Log("[BallLauncher] 发射器重置完成");

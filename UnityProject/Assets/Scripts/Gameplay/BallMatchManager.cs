@@ -1,4 +1,3 @@
-
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -32,6 +31,11 @@ namespace HexBubble
         > DifferentColorHit;
 
         private ConnectedRegionFinder regionFinder;
+
+        // 零 GC 复用缓存：用于合并撞击点两侧的同色连通簇
+        private readonly HashSet<BallView> mergedMatchedSet = new HashSet<BallView>();
+        private readonly List<BallView> mergedMatchedBalls = new List<BallView>(32);
+        private readonly List<GridPosition> localNeighbors = new List<GridPosition>(6);
 
         [Header("消除规则")]
         [SerializeField]
@@ -88,23 +92,49 @@ namespace HexBubble
                 return;
             }
 
+#if UNITY_EDITOR
             Debug.Log(
                 $"<color=cyan>[碰撞] 发射球={projectile.ColorType} " +
                 $"被撞球={hitBall.ColorType} 道具={activeProp}</color>"
             );
+#endif
 
             // 奖励球当墙壁用：只反弹，不吸附、不匹配。
             // 发射球的反弹由 ProjectileController 的物理反弹负责，
             // 这里只需要把它当作一次「本回合结束」即可。
             if (IsBonusBall(hitBall))
             {
+#if UNITY_EDITOR
                 Debug.Log(
                     "<color=yellow>[奖励球] 视为墙壁，反弹不吸附</color>"
                 );
+#endif
 
                 if (launcher != null)
                     launcher.OnRoundResolved();
 
+                return;
+            }
+
+            // 石头球障碍：不可同色三消、不可染色；撞击时产生沉重震动与碎石尘土火花，发射球正常吸附在旁边
+            if (hitBall.IsStone)
+            {
+                if (activeProp == PropType.Dye)
+                    PropSystem.RefundOne(PropType.Dye, "石头球无法染色，道具已返还");
+
+                hitBall.PlayStoneHitFeedback();
+                BallFlightEffects.Get().PlayImpact(
+                    hitBall.transform.position,
+                    Vector2.up,
+                    new Color(0.76f, 0.74f, 0.68f, 1f),
+                    BallImpactKind.Land);
+                GameAudioManager.PlayPegHit();
+
+                ResolveDifferentColorHit(
+                    projectile,
+                    hitBall,
+                    originalCollisionPosition,
+                    originalProjectileDirection);
                 return;
             }
 
@@ -125,9 +155,11 @@ namespace HexBubble
 
             if (projectile.ColorType != hitBall.ColorType)
             {
+#if UNITY_EDITOR
                 Debug.Log(
                     "<color=yellow>[异色] 触发方向目标吸附事件</color>"
                 );
+#endif
 
                 ResolveDifferentColorHit(
                     projectile,
@@ -139,27 +171,71 @@ namespace HexBubble
                 return;
             }
 
+#if UNITY_EDITOR
             Debug.Log(
                 "<color=green>[同色] BFS 连通同色球</color>"
             );
+#endif
 
-            List<BallView> matchedBalls =
-                regionFinder.Find(hitBall);
+            mergedMatchedSet.Clear();
+            mergedMatchedBalls.Clear();
+
+            // 1. 先加入被撞球所在的同色连通块
+            AddUniqueRegion(regionFinder.Find(hitBall));
+
+            // 2. 用发射球球心找到 hitBall 周围最近的空邻格作为落点，
+            //    再复用 FindFromVirtualPosition 合并落点四周 6 个邻格的所有同色区域
+            if (hitBall.HasGridPosition)
+            {
+                Vector3 centerRef = projectile.transform.position;
+                GridPosition landingCell = new GridPosition(-1, -1);
+                float bestSqrDist = float.MaxValue;
+
+                localNeighbors.Clear();
+                grid.GetNeighbors(hitBall.GridPosition, localNeighbors);
+
+                for (int i = 0; i < localNeighbors.Count; i++)
+                {
+                    GridPosition cand = localNeighbors[i];
+                    if (!grid.IsInside(cand) || !grid.IsEmpty(cand))
+                        continue;
+
+                    float d2 = (grid.GetWorldPosition(cand) - centerRef).sqrMagnitude;
+                    if (d2 < bestSqrDist)
+                    {
+                        bestSqrDist = d2;
+                        landingCell = cand;
+                    }
+                }
+
+                if (landingCell.Row >= 0)
+                {
+                    AddUniqueRegion(
+                        regionFinder.FindFromVirtualPosition(landingCell, projectile.ColorType)
+                    );
+                }
+            }
+
+            List<BallView> matchedBalls = mergedMatchedBalls;
 
             int totalCount =
                 matchedBalls.Count +
                 (projectile.HasGridPosition ? 0 : 1);
 
+#if UNITY_EDITOR
             Debug.Log(
                 $"<color=green>[同色] 连通数={matchedBalls.Count}, " +
                 $"含发射球={totalCount}</color>"
             );
+#endif
 
             if (totalCount < minMatchCount)
             {
+#if UNITY_EDITOR
                 Debug.Log(
                     $"<color=orange>[同色] 不足{minMatchCount}个，转为方向吸附</color>"
                 );
+#endif
 
                 ResolveDifferentColorHit(
                     projectile,
@@ -184,6 +260,19 @@ namespace HexBubble
 
             if (launcher != null)
                 launcher.OnRoundResolved();
+        }
+
+        private void AddUniqueRegion(List<BallView> region)
+        {
+            if (region == null)
+                return;
+
+            for (int i = 0; i < region.Count; i++)
+            {
+                BallView b = region[i];
+                if (b != null && !b.IsReleased && mergedMatchedSet.Add(b))
+                    mergedMatchedBalls.Add(b);
+            }
         }
 
         private void ResolveDyeBallHit(
@@ -283,7 +372,9 @@ namespace HexBubble
                 launcher.OnRoundResolved();
             }
 
+#if UNITY_EDITOR
             Debug.Log($"<color=magenta>[染色球] 成功染色 {dyedCount} 颗，共触发 {dyedList.Count} 颗掉落消除（目标色={newColor}）</color>");
+#endif
         }
 
         private void ResolveDifferentColorHit(
@@ -373,10 +464,12 @@ namespace HexBubble
             List<BallView> matched =
                 regionFinder.Find(centerBall);
 
+#if UNITY_EDITOR
             Debug.Log(
                 $"<color=green>[ResolveMatch] " +
                 $"{centerBall.name} 连通数={matched.Count}</color>"
             );
+#endif
 
             if (matched.Count < minMatchCount)
             {
@@ -416,12 +509,14 @@ namespace HexBubble
 
             int totalCount = matched.Count + 1;
 
+#if UNITY_EDITOR
             Debug.Log(
                 $"<color=cyan>[虚拟消除预判] " +
                 $"位置={virtualPosition}，" +
                 $"周围同色球={matched.Count}，" +
                 $"加上发射球={totalCount}</color>"
             );
+#endif
 
             if (totalCount < minMatchCount)
                 return false;
@@ -442,10 +537,12 @@ namespace HexBubble
             // 发射球不进入网格，直接加入掉落列表
             matched.Add(projectile);
 
+#if UNITY_EDITOR
             Debug.Log(
                 "<color=green>[虚拟消除] 达到消除条件，" +
                 "发射球直接参与消除，不执行球阵后退</color>"
             );
+#endif
 
             DoDetachAndFloating(
                 matched,
@@ -504,18 +601,25 @@ namespace HexBubble
             if (locksBroken != null && locksBroken.Count > 0)
             {
                 BallFlightEffects lockFx = BallFlightEffects.Get();
-                Color lockSparkColor = new Color(1f, 0.86f, 0.32f, 1f);
+                Color crystalBurstColor = new Color(1.0f, 0.84f, 0.30f, 1f);
+                Color iceShardColor = new Color(1.0f, 0.96f, 0.78f, 1f);
                 for (int i = 0; i < locksBroken.Count; i++)
                 {
                     BallView lockedBall = locksBroken[i];
                     if (lockedBall != null && lockedBall.TryBreakLock())
                     {
-                        lockFx.PlayImpact(lockedBall.transform.position, Vector2.up, lockSparkColor, BallImpactKind.Land);
+                        lockedBall.PlayLockBreakFeedback();
+                        Vector3 pos = lockedBall.transform.position;
+                        // 双层碎晶特效：纯白冰晶碎片冲击 + 冰蓝透明水晶爆裂光环
+                        lockFx.PlayImpact(pos, Vector2.up, iceShardColor, BallImpactKind.Land);
+                        lockFx.PlayPopBurst(pos, crystalBurstColor, 0.44f);
                     }
                 }
 
                 GameAudioManager.PlayPegHit();
-                Debug.Log($"<color=yellow>[锁链障碍] 本次消除打破了 {locksBroken.Count} 颗球的锁（保留在球阵，下次消除掉落）</color>");
+#if UNITY_EDITOR
+                Debug.Log($"<color=cyan>[冰晶护盾] 本次消除震碎了 {locksBroken.Count} 颗球的水晶保护壳（保留在球阵，下次消除掉落）</color>");
+#endif
             }
 
             // 计分：仅统计真正脱离消除的未锁定球（奖励球单独计奖励分）
@@ -588,10 +692,12 @@ namespace HexBubble
                 if (gameFlow != null && floatingNormalCount > 0)
                     gameFlow.ReportFloatingClear(floatingNormalCount);
 
+#if UNITY_EDITOR
                 Debug.Log(
                     $"<color=orange>[悬空] " +
                     $"{floating.Count} 个失去支撑的球，直接掉落（普通球计分={floatingNormalCount}）</color>"
                 );
+#endif
 
                 detachManager.DetachFloatingBalls(
                     grid,
@@ -601,6 +707,9 @@ namespace HexBubble
             }
 
             TriggerMatchFeel(matchedBalls, floating, popCenter);
+
+            int totalCleared = unlockedToDetach.Count + floating.Count;
+            ClearBannerController.Instance?.TryShow(totalCleared, popCenter);
 
             if (grid != null)
                 grid.RequestShiftForward();
@@ -655,7 +764,7 @@ namespace HexBubble
 
                 float maxLinkDistSqr = (spacing * 2.15f) * (spacing * 2.15f);
                 int arcsEmitted = 0;
-                const int maxArcsPerMatch = 36;
+                const int maxArcsPerMatch = 16;
 
                 for (int i = 0; i < validPosCount && arcsEmitted < maxArcsPerMatch; i++)
                 {

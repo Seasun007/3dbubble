@@ -12,6 +12,10 @@ public sealed class BubbleGameEntry : MonoBehaviour
 {
     private void Awake()
     {
+#if UNITY_WEBGL && !UNITY_EDITOR && !DEVELOPMENT_BUILD
+        // 微信小游戏非开发包仅保留 Error 级日志，避免高频 Debug.Log 跨 JS 桥堆积内存导致玩久卡顿
+        Debug.unityLogger.filterLogType = LogType.Error;
+#endif
         DontDestroyOnLoad(gameObject);
         BootAsync().Forget();
     }

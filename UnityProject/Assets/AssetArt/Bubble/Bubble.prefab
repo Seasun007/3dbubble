@@ -237,6 +237,6 @@ MonoBehaviour:
   stuckDuration: 3
   stuckVelocityThreshold: 0.08
   stuckAngularThreshold: 0.08
-  collisionMode: 2
-  interpolation: 1
+  collisionMode: 0
+  interpolation: 0
   angularDragValue: 0.05

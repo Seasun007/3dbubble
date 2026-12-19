@@ -1,4 +1,3 @@
-
 using UnityEngine;
 
 namespace HexBubble
@@ -26,11 +25,6 @@ namespace HexBubble
         private float launchPlaneY;
         private const float BottomOutMargin = 1.2f;
 
-        /// <summary>
-        /// 本次 substep 是否发生了「奖励球墙壁反弹」。
-        /// 反弹时 planePosition 已经被重置到推出点，
-        /// FixedUpdate 不能再用旧的 nextWorld 覆盖它。
-        /// </summary>
         private bool bouncedThisStep;
 
         private int bounceCount;
@@ -47,18 +41,22 @@ namespace HexBubble
         private float homingElapsed;
         private float homingDuration;
 
-        /// <summary>
-        /// 本次发射球的材质代表色。
-        /// 拖尾、冲击环、火花都用它着色，保证和球体本身一致。
-        /// </summary>
         private Color effectColor = Color.white;
 
         [SerializeField]
         private float maxSubstepDistance = 0.05f;
 
-        private const float ScalePulseDuration = 0.12f;
+        [Header("发射力量感")]
+        [SerializeField, Min(0.02f)] private float launchBurstDuration = 0.14f;
+        [SerializeField, Range(1f, 1.8f)] private float launchSpeedBoost = 1.55f;
+        [SerializeField, Range(0f, 0.45f)] private float launchStretchAmount = 0.32f;
+
+        private const float ScalePulseDuration = 0.14f;
         private Vector3 launchBaseScale = Vector3.one;
+        private Quaternion launchBaseRotation = Quaternion.identity;
         private float scalePulseTimer;
+        private float launchBurstTimer;
+        private bool isLaunchStretch;
 
         private readonly RaycastHit[] hitBuffer = new RaycastHit[16];
 
@@ -99,8 +97,11 @@ namespace HexBubble
 
             speed = projectileSpeed;
             launchBaseScale = transform.localScale;
+            launchBaseRotation = transform.rotation;
             collisionRadius = radius * launchBaseScale.x;
             scalePulseTimer = ScalePulseDuration;
+            launchBurstTimer = launchBurstDuration;
+            isLaunchStretch = true;
 
             ballLayers = layers;
 
@@ -116,33 +117,23 @@ namespace HexBubble
             bounceCount = 0;
             travelled = 0f;
 
-            Collider projectileCollider =
-                GetComponent<Collider>();
-
+            Collider projectileCollider = GetComponent<Collider>();
             if (projectileCollider != null)
                 projectileCollider.enabled = false;
 
-            transform.position =
-                planeController.PlaneToWorld(planePosition);
+            transform.position = planeController.PlaneToWorld(planePosition);
 
-            // 特效颜色直接取球池里该颜色的材质主色
             effectColor = Color.white;
-
             if (pool != null && ballView != null)
                 pool.TryGetColorOfType(ballView.ColorType, out effectColor);
 
             BallFlightEffects fx = BallFlightEffects.Get();
-
-            // 只重置拖尾，保留上一发残留的消除爆裂与庆典星尘自然播完
             fx.BeginTrail(effectColor, collisionRadius);
             fx.PushTrailPoint(transform.position);
 
             enabled = true;
         }
 
-        /// <summary>
-        /// 追踪球模式发射：无视发射角度与沿途异色/奖励球阻挡，沿平滑曲线直奔目标同色球。
-        /// </summary>
         public void LaunchHoming(
             BallLauncher owner,
             AimPlaneController plane,
@@ -167,8 +158,11 @@ namespace HexBubble
 
             speed = Mathf.Max(8f, projectileSpeed);
             launchBaseScale = transform.localScale;
+            launchBaseRotation = transform.rotation;
             collisionRadius = radius * launchBaseScale.x;
             scalePulseTimer = ScalePulseDuration;
+            launchBurstTimer = launchBurstDuration;
+            isLaunchStretch = true;
 
             launched = true;
             resolved = false;
@@ -189,7 +183,6 @@ namespace HexBubble
             homingDuration = Mathf.Clamp(dist / speed, 0.18f, 0.72f);
             homingElapsed = 0f;
 
-            // 控制点稍微顺着出手方向柔和拐弯，再直扑同色目标，既有手感又完全无视出手角度
             Vector3 launchDirWorld = planeController != null
                 ? (planeController.PlaneToWorld(startLocal + planeDirection) - homingStartWorld).normalized
                 : Vector3.up;
@@ -209,14 +202,17 @@ namespace HexBubble
 
         public void StopProjectile()
         {
-            // 让残留拖尾淡出，避免球入池后拖尾瞬间消失或串到下一发球；退场时不再新建特效对象
             BallFlightEffects.TryGet()?.EndTrail();
 
             if (scalePulseTimer > 0f)
             {
                 scalePulseTimer = 0f;
                 transform.localScale = launchBaseScale;
+                transform.rotation = launchBaseRotation;
             }
+
+            launchBurstTimer = 0f;
+            isLaunchStretch = false;
 
             resolved = true;
             launched = false;
@@ -233,16 +229,46 @@ namespace HexBubble
 
             scalePulseTimer -= Time.deltaTime;
             float t = 1f - Mathf.Clamp01(scalePulseTimer / ScalePulseDuration);
-            float pulse = 1f + 0.18f * Mathf.Sin(t * Mathf.PI) * (1f - t * 0.5f);
-            transform.localScale = launchBaseScale * pulse;
+
+            if (isLaunchStretch && planeController != null && planeDirection.sqrMagnitude > 0.0001f)
+            {
+                float stretch = Mathf.Sin(t * Mathf.PI) * Mathf.Exp(-1.8f * t) * launchStretchAmount;
+                float squash = stretch * 0.55f;
+
+                Vector3 worldDir = planeController.PlaneToWorld(planePosition + planeDirection)
+                                 - planeController.PlaneToWorld(planePosition);
+                if (worldDir.sqrMagnitude > 0.0001f)
+                {
+                    transform.rotation = Quaternion.LookRotation(
+                        planeController.AimPlane != null ? planeController.AimPlane.forward : Vector3.forward,
+                        worldDir.normalized
+                    );
+                }
+
+                transform.localScale = Vector3.Scale(
+                    launchBaseScale,
+                    new Vector3(1f - squash, 1f + stretch, 1f - squash)
+                );
+            }
+            else
+            {
+                float pulse = 1f + 0.18f * Mathf.Sin(t * Mathf.PI) * (1f - t * 0.5f);
+                transform.localScale = launchBaseScale * pulse;
+            }
 
             if (scalePulseTimer <= 0f)
+            {
                 transform.localScale = launchBaseScale;
+                transform.rotation = launchBaseRotation;
+                isLaunchStretch = false;
+            }
         }
+
         public void OnCollectedByBasket()
         {
             StopProjectile();
         }
+
         private void FixedUpdate()
         {
             if (!gameObject.activeSelf)
@@ -251,16 +277,13 @@ namespace HexBubble
                 return;
             }
 
-            if (!launched ||
-                resolved ||
-                planeController == null)
+            if (!launched || resolved || planeController == null)
             {
                 enabled = false;
                 return;
             }
 
-            if (ballView != null &&
-                ballView.HasGridPosition)
+            if (ballView != null && ballView.HasGridPosition)
             {
                 StopProjectile();
                 return;
@@ -272,8 +295,15 @@ namespace HexBubble
                 return;
             }
 
-            float stepDistance =
-                speed * Time.fixedDeltaTime;
+            float speedMul = 1f;
+            if (launchBurstTimer > 0f)
+            {
+                launchBurstTimer -= Time.fixedDeltaTime;
+                float burstT = Mathf.Clamp01(launchBurstTimer / Mathf.Max(0.01f, launchBurstDuration));
+                speedMul = Mathf.Lerp(1f, launchSpeedBoost, burstT * burstT);
+            }
+
+            float stepDistance = speed * speedMul * Time.fixedDeltaTime;
 
             float safeSubstepLimit = Mathf.Max(0.01f, maxSubstepDistance);
             float remainingStep = stepDistance;
@@ -283,8 +313,7 @@ namespace HexBubble
                 float substepDistance = Mathf.Min(safeSubstepLimit, remainingStep);
                 remainingStep -= substepDistance;
 
-                Vector2 previousPosition =
-                    planePosition;
+                Vector2 previousPosition = planePosition;
                 int bounceBefore = bounceCount;
 
                 BallFlightSolver.Step(
@@ -302,30 +331,21 @@ namespace HexBubble
                     out bool hitWallLimit
                 );
 
-                Vector3 previousWorld =
-                    planeController.PlaneToWorld(
-                        previousPosition
-                    );
-
-                Vector3 nextWorld =
-                    planeController.PlaneToWorld(
-                        planePosition
-                    );
+                Vector3 previousWorld = planeController.PlaneToWorld(previousPosition);
+                Vector3 nextWorld = planeController.PlaneToWorld(planePosition);
 
                 bouncedThisStep = false;
 
                 if (bouncedWall || hitWallLimit)
                 {
                     int bounceAfterWall = bounceCount;
-                    Vector3 wallHitWorld =
-                        planeController.PlaneToWorld(wallHitPlane);
+                    Vector3 wallHitWorld = planeController.PlaneToWorld(wallHitPlane);
 
                     Vector3 firstSeg = wallHitWorld - previousWorld;
                     float firstDist = firstSeg.magnitude;
 
                     if (firstDist > 0.00001f)
                     {
-                        // 撞墙前段先恢复为未撞墙时的反弹次数，避免在撞墙前命中奖励球时多算一次墙反弹
                         bounceCount = bounceBefore;
                         if (CheckBallCollision(
                             previousWorld,
@@ -339,7 +359,6 @@ namespace HexBubble
 
                     if (bouncedThisStep)
                     {
-                        // 已在撞墙前被奖励球反弹，bounceCount 已在 CheckBallCollision 中准确 +1
                         travelled += substepDistance;
                         continue;
                     }
@@ -371,6 +390,7 @@ namespace HexBubble
                             effectColor,
                             BallImpactKind.Wall);
 
+                        isLaunchStretch = false;
                         scalePulseTimer = ScalePulseDuration;
                         BallImpactFeedback.Get().PlayWallBounceFeedback();
                         GameAudioManager.PlayWallBounce();
@@ -391,9 +411,7 @@ namespace HexBubble
                 }
                 else
                 {
-                    Vector3 movement =
-                        nextWorld - previousWorld;
-
+                    Vector3 movement = nextWorld - previousWorld;
                     float distance = movement.magnitude;
 
                     if (distance > 0.00001f &&
@@ -407,20 +425,15 @@ namespace HexBubble
                     }
                 }
 
-                // 奖励球反弹时位置已在 CheckBallCollision 里设置好，
-                // 这里不能再用旧的 nextWorld 覆盖，否则会被拉回球内。
                 if (bouncedThisStep)
                 {
                     travelled += substepDistance;
-
                     continue;
                 }
 
                 transform.position = nextWorld;
-
                 travelled += substepDistance;
 
-                // 若打在奖励球上向下弹回，飞过底部炮口线后立刻回收，防止在屏幕外空飞卡住发射器
                 if (planeDirection.y < 0f && planePosition.y < launchPlaneY - BottomOutMargin)
                 {
                     resolved = true;
@@ -439,7 +452,6 @@ namespace HexBubble
                     break;
             }
 
-            // 一个 FixedUpdate 记一个拖尾点，按时间剔除旧点，与帧率无关
             BallFlightEffects.Get().PushTrailPoint(transform.position);
 
             if (travelled >= maxTravelDistance)
@@ -479,7 +491,6 @@ namespace HexBubble
             Vector3 prevPos = transform.position;
             homingElapsed += Time.fixedDeltaTime;
             float u = Mathf.Clamp01(homingElapsed / Mathf.Max(0.05f, homingDuration));
-            // 轻微加速曲线，命中干脆利落
             float t = u * u * (2.2f - 1.2f * u);
             float oneMinusT = 1f - t;
 
@@ -533,30 +544,19 @@ namespace HexBubble
         {
             StopProjectile();
 
-            if (pool != null &&
-                ballView != null &&
-                !ballView.IsReleased)
+            if (pool != null && ballView != null && !ballView.IsReleased)
             {
                 pool.Release(ballView);
             }
             else
             {
-                Debug.LogError(
-                    "ProjectileController pool为空，不能归还球",
-                    this
-                );
+                Debug.LogError("ProjectileController pool为空，不能归还球", this);
             }
         }
 
-        /// <summary>
-        /// 判断撞到的是否为「奖励球墙壁」。
-        /// 奖励球的颜色索引恒为 BonusBallManager.BonusColorIndex(-1)，
-        /// 用它判定最可靠，不依赖 BonusBallManager 是否已初始化。
-        /// </summary>
         private static bool IsBonusWall(BallView ball)
         {
-            return ball != null &&
-                   ball.ColorType == BonusBallManager.BonusColorIndex;
+            return ball != null && ball.ColorType == BonusBallManager.BonusColorIndex;
         }
 
         private bool CheckBallCollision(
@@ -575,9 +575,7 @@ namespace HexBubble
             );
 
             BallView nearestBall = null;
-
-            float nearestDistance =
-                float.MaxValue;
+            float nearestDistance = float.MaxValue;
 
             for (int i = 0; i < hitCount; i++)
             {
@@ -585,15 +583,9 @@ namespace HexBubble
                 if (hit.collider == null)
                     continue;
 
-                BallView hitBall =
-                    hit.collider.GetComponentInParent<BallView>();
-
-                if (hitBall == null ||
-                    hitBall == ballView ||
-                    !hitBall.HasGridPosition)
-                {
+                BallView hitBall = hit.collider.GetComponentInParent<BallView>();
+                if (hitBall == null || hitBall == ballView || !hitBall.HasGridPosition)
                     continue;
-                }
 
                 if (hit.distance < nearestDistance)
                 {
@@ -605,22 +597,12 @@ namespace HexBubble
             if (nearestBall == null)
                 return false;
 
-            // 保存首次碰撞时的发射球球心位置
-            Vector3 originalCollisionPosition =
-                origin + direction * nearestDistance;
+            Vector3 originalCollisionPosition = origin + direction * nearestDistance;
+            Vector3 originalProjectileDirection = direction.normalized;
 
-            // 保存首次碰撞时的真实飞行方向
-            Vector3 originalProjectileDirection =
-                direction.normalized;
-
-            // 奖励球当墙壁：只反弹，不吸附、不消除。
-            // 反弹后返回 false 让 FixedUpdate 继续推进，飞行不会中断。
             if (IsBonusWall(nearestBall))
             {
-                Vector3 hitPoint =
-                    origin + direction * nearestDistance;
-
-                // 把法线与飞行方向转换到 aimPlane 局部空间做二维镜面反射，兼容倾斜 3D 球桌
+                Vector3 hitPoint = origin + direction * nearestDistance;
                 Transform aimPlane = planeController != null ? planeController.AimPlane : null;
 
                 Vector3 localNormal3 = aimPlane != null
@@ -647,15 +629,12 @@ namespace HexBubble
                     localNormal.Normalize();
 
                 Vector2 reflectedLocal = Vector2.Reflect(localDir, localNormal);
-
                 if (reflectedLocal.sqrMagnitude < 0.000001f)
                     reflectedLocal = localDir;
 
                 planeDirection = reflectedLocal.normalized;
-
                 bounceCount++;
 
-                // 在平面内沿碰撞法线推出，防止下一子步重复命中同一颗奖励球
                 if (planeController != null)
                 {
                     Vector2 hitPlane = planeController.WorldToPlane(hitPoint);
@@ -668,7 +647,6 @@ namespace HexBubble
                     transform.position = hitPoint + new Vector3(localNormal.x, localNormal.y, 0f) * 0.02f;
                 }
 
-                // 金色冲击环 + 沿碰撞法线喷射的火花，并补齐折角拖尾点
                 BallFlightEffects bonusFx = BallFlightEffects.Get();
                 bonusFx.PushTrailPoint(hitPoint);
                 bonusFx.PlayImpact(
@@ -677,16 +655,15 @@ namespace HexBubble
                     effectColor,
                     BallImpactKind.Bonus);
 
+                isLaunchStretch = false;
                 scalePulseTimer = ScalePulseDuration;
                 BallImpactFeedback.Get().PlayBonusBounceFeedback();
                 GameAudioManager.PlayBonusBounce();
 
                 bouncedThisStep = true;
 
-                if (maxBounceCount >= 0 &&
-                    bounceCount >= maxBounceCount)
+                if (maxBounceCount >= 0 && bounceCount >= maxBounceCount)
                 {
-                    // 反弹次数用尽，按未命中处理
                     resolved = true;
                     launched = false;
 
@@ -696,37 +673,27 @@ namespace HexBubble
                         launcher.OnProjectileMiss();
 
                     ReturnToPool();
-
                     return true;
                 }
 
-                Debug.Log(
-                    "<color=yellow>[奖励球] 墙壁反弹</color>"
-                );
-
+                Debug.Log("<color=yellow>[奖励球] 墙壁反弹</color>");
                 return false;
             }
 
-            transform.position =
-                originalCollisionPosition;
+            transform.position = originalCollisionPosition;
 
-            // 落地吸附：拖尾补到碰撞点，再放球色环 + 整圈放射火花
             BallFlightEffects fx = BallFlightEffects.Get();
             fx.PushTrailPoint(originalCollisionPosition);
             fx.PlayImpact(
                 originalCollisionPosition,
-                new Vector2(
-                    -originalProjectileDirection.x,
-                    -originalProjectileDirection.y),
+                new Vector2(-originalProjectileDirection.x, -originalProjectileDirection.y),
                 effectColor,
                 BallImpactKind.Land);
 
             resolved = true;
             launched = false;
 
-            Collider projectileCollider =
-                GetComponent<Collider>();
-
+            Collider projectileCollider = GetComponent<Collider>();
             if (projectileCollider != null)
                 projectileCollider.enabled = true;
 
@@ -742,7 +709,6 @@ namespace HexBubble
             }
 
             StopProjectile();
-
             return true;
         }
     }

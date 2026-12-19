@@ -1,4 +1,3 @@
-
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -75,6 +74,23 @@ namespace HexBubble
             }
         }
 
+        /// <summary>
+        /// 是否所有掉落球都已经落到指定世界坐标 Y 的下方。
+        /// </summary>
+        public bool AreAllFallingBallsBelowY(float thresholdY)
+        {
+            foreach (BallView ball in activeFallingBalls)
+            {
+                if (ball == null || ball.IsReleased)
+                    continue;
+
+                if (ball.transform.position.y > thresholdY)
+                    return false;
+            }
+
+            return true;
+        }
+
         private void Awake()
         {
             fallingLayer = LayerMask.NameToLayer(fallingLayerName);
@@ -88,12 +104,13 @@ namespace HexBubble
             }
             else
             {
-                // 掉落球之间互相忽略防乱弹；保留与 GridBall 的碰撞，让掉落球在球阵表面滚动
+                // 掉落球之间 & 掉落球与静止球阵之间统一走 Layer 级忽略（O(1)），
+                // 彻底避免每次大消除调用数万次 Physics.IgnoreCollision 导致 WebGL/手机掉帧卡顿
                 Physics.IgnoreLayerCollision(fallingLayer, fallingLayer, true);
 
                 int gridLayer = LayerMask.NameToLayer("GridBall");
                 if (gridLayer != -1)
-                    Physics.IgnoreLayerCollision(gridLayer, fallingLayer, false);
+                    Physics.IgnoreLayerCollision(gridLayer, fallingLayer, true);
             }
 
             if (fallingBallRoot == null)
@@ -474,9 +491,11 @@ namespace HexBubble
                 totalStarted++;
             }
 
+#if UNITY_EDITOR
             Debug.Log(
                 $"[BallDetachManager] 已安排 {totalStarted} 个同色球脱离。"
             );
+#endif
 
             yield break;
         }

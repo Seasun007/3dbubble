@@ -136,7 +136,7 @@ namespace HexBubble
             pass.mesh = new Mesh();
             pass.mesh.name = meshName;
             pass.mesh.MarkDynamic();
-            pass.mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            pass.mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt16;
             pass.filter.sharedMesh = pass.mesh;
 
             if (overrideMat != null)

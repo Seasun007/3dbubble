@@ -26,26 +26,27 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
-    - _BottomAO: 0.45
-    - _BounceIntensity: 0.24
-    - _CoatIntensity: 0.16
-    - _CoatRoughness: 22
+    - _BottomAO: 0.28
+    - _BounceIntensity: 0.45
+    - _CoatIntensity: 0.38
+    - _CoatRoughness: 14
     - _CrystalFactor: 0
-    - _DiffuseWrap: 0.5
-    - _EdgeDarkening: 0.55
-    - _MetallicFactor: 0.75
-    - _RimIntensity: 0
+    - _DiffuseWrap: 0.62
+    - _EdgeDarkening: 0.30
+    - _GlossReflection: 1.15
+    - _MetallicFactor: 0.82
+    - _RimIntensity: 0.36
     - _RimPower: 2.4
-    - _ShadowSharpness: 1.65
-    - _SpecIntensity: 0.82
-    - _SpecSize: 0.022
-    - _SpecSmoothness: 0.028
+    - _ShadowSharpness: 1.25
+    - _SpecIntensity: 1.05
+    - _SpecSize: 0.025
+    - _SpecSmoothness: 0.032
     - _UseViewSpaceLight: 1
     m_Colors:
-    - _BottomAOColor: {r: 0.18, g: 0.08, b: 0.01, a: 1}
-    - _Color: {r: 0.92, g: 0.7, b: 0.14, a: 1}
+    - _BottomAOColor: {r: 0.44, g: 0.26, b: 0.06, a: 1}
+    - _Color: {r: 1, g: 0.87, b: 0.46, a: 1}
     - _CustomLightDir: {r: -0.42, g: 0.58, b: -0.7, a: 0}
-    - _RimColor: {r: 1, g: 0.88, b: 0.45, a: 1}
-    - _ShadowColor: {r: 0.42, g: 0.18, b: 0.01, a: 1}
-    - _SpecColor1: {r: 1, g: 0.99, b: 0.88, a: 1}
+    - _RimColor: {r: 1, g: 0.97, b: 0.76, a: 1}
+    - _ShadowColor: {r: 0.7, g: 0.45, b: 0.12, a: 1}
+    - _SpecColor1: {r: 1, g: 0.99, b: 0.92, a: 1}
   m_BuildTextureStacks: []

@@ -191,6 +191,42 @@ namespace HexBubble
             int inactiveIdx = 1 - _activeBgmIndex;
             AudioSource inactive = _bgmSources[inactiveIdx];
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // 微信小游戏 WebGL 单通道切歌：直接停掉旧声道并满音量 loop 播放新曲，
+            // 彻底规避双声道 0 音量交叉淡化切歌时被微信音频桥吞掉静音的问题。
+            if (inactive != null && inactive.isPlaying)
+                inactive.Stop();
+            _bgmWeights[inactiveIdx] = 0f;
+
+            float webBaseVol = (_musicMuted ? 0f : _musicVolume) * bgmBaseScale;
+            if (active.clip != _desiredBgm)
+            {
+                active.Stop();
+                if (_desiredBgm.loadState == AudioDataLoadState.Unloaded)
+                    _desiredBgm.LoadAudioData();
+                active.clip = _desiredBgm;
+                active.loop = true;
+                active.mute = _musicMuted;
+                active.volume = webBaseVol;
+                _bgmWeights[_activeBgmIndex] = 1f;
+                if (!_musicMuted)
+                    active.Play();
+            }
+            else
+            {
+                active.loop = true;
+                active.mute = _musicMuted;
+                active.volume = webBaseVol;
+                _bgmWeights[_activeBgmIndex] = 1f;
+                if (!_musicMuted && !active.isPlaying)
+                {
+                    if (_desiredBgm.loadState == AudioDataLoadState.Unloaded)
+                        _desiredBgm.LoadAudioData();
+                    active.Play();
+                }
+            }
+            return;
+#else
             // 情况 1：需要切换到新曲目（主页 <-> 关卡）
             if (active.clip != _desiredBgm)
             {
@@ -233,6 +269,7 @@ namespace HexBubble
             active.volume = baseVol * _bgmWeights[_activeBgmIndex];
             inactive.mute = _musicMuted;
             inactive.volume = baseVol * _bgmWeights[inactiveIdx];
+#endif
         }
 
         private void StartBgmOnChannel(int channelIdx, AudioClip clip)
@@ -244,12 +281,17 @@ namespace HexBubble
             src.Stop();
             src.clip = clip;
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // WebGL/微信小游戏必须使用原生 loop=true，且不对 src.time 强行 seek，避免播完一遍停播或静音
+            src.loop = true;
+#else
             float clipLen = clip.length;
             bool canSeamlessTrim = clipLen > bgmLoopTailTrim + bgmCrossfadeDuration + 2f;
             src.loop = !canSeamlessTrim;
 
             float startSec = Mathf.Clamp(bgmLoopStartOffset, 0f, Mathf.Max(0f, clipLen - 0.5f));
             src.time = startSec;
+#endif
             _bgmWeights[channelIdx] = 0f;
             src.volume = 0f;
             src.mute = _musicMuted;

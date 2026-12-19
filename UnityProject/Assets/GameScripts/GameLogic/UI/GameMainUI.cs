@@ -5,6 +5,7 @@ using UnityEngine.SceneManagement;
 using Cysharp.Threading.Tasks;
 using HexBubble;
 using Launcher;
+
 namespace GameLogic
 {
 	[Window(UILayer.UI, location: "GameMainUI")]
@@ -15,7 +16,6 @@ namespace GameLogic
 		private RectTransform _rectContent;
 		private Text _textInfo;
 		private Button _btnOpenGame;
-		private Button _btnExitGame;
 		private Button _btnSettings;
 		private Button _btnxiaochenxu;
 		private Button _btnfengxing;
@@ -34,7 +34,6 @@ namespace GameLogic
 			_rectContent = FindChildComponent<RectTransform>("m_rectContent");
 			_textInfo = FindChildComponent<Text>("m_rectContent/m_textInfo");
 			_btnOpenGame = FindChildComponent<Button>("m_rectContent/m_btnOpenGame");
-			_btnExitGame = FindChildComponent<Button>("m_rectContent/m_btnExitGame");
 			_btnSettings = FindChildComponent<Button>("m_btnSettings");
 			_btnxiaochenxu = FindChildComponent<Button>("Xiaochenxu/m_btnxiaochenxu");
 			_btnfengxing = FindChildComponent<Button>("Fengxiang/m_btnfengxing");
@@ -51,8 +50,6 @@ namespace GameLogic
 			}
 			_btnOpenGame.onClick.RemoveAllListeners();
 			_btnOpenGame.onClick.AddListener(OnClickOpenGameBtn);
-			_btnExitGame.onClick.RemoveAllListeners();
-			_btnExitGame.onClick.AddListener(OnClickExitGameBtn);
 			_btnSettings.onClick.RemoveAllListeners();
 			_btnSettings.onClick.AddListener(OnClickSettingsBtn);
 			_btnxiaochenxu.onClick.RemoveAllListeners();
@@ -148,22 +145,13 @@ namespace GameLogic
 		#endregion
 
 		#region 事件回调
+
 		private void OnClickOpenGameBtn()
 		{
 			if (_isStartingGame || (_staminaView != null && _staminaView.IsAnimatingConsume))
 				return;
 
-			// 获取关卡管理器
-			LevelManager levelManager =
-				UnityEngine.Object.FindObjectOfType<LevelManager>();
-
-			if (levelManager == null)
-			{
-				Debug.LogError("找不到 LevelManager！");
-				return;
-			}
-
-			// 扣除 1 点体力，不足则播放抖动提示并拦截进入
+			// 扣除 1 点体力，不足则播放抖动提示并拦截进入（不再提前找 LevelManager）
 			if (!StaminaSystem.TryConsume(StaminaSystem.CostPerGame))
 			{
 				GameAudioManager.PlayError();
@@ -172,10 +160,10 @@ namespace GameLogic
 			}
 
 			GameAudioManager.PlayButtonClick();
-			StartGameWithStaminaAnimAsync(levelManager).Forget();
+			StartGameWithStaminaAnimAsync().Forget();
 		}
 
-		private async UniTaskVoid StartGameWithStaminaAnimAsync(LevelManager levelManager)
+		private async UniTaskVoid StartGameWithStaminaAnimAsync()
 		{
 			_isStartingGame = true;
 			try
@@ -187,15 +175,25 @@ namespace GameLogic
 
 				await LoadingTransitionAnimator.RunTransitionAsync(async () =>
 				{
-					// 首次进入且关卡未动过时直接开打，避免二次重建全部球阵；中途返回再进则干净重开
+					// 1. 先异步叠加加载 GameScene（加载完，LevelManager 才会出现在场景里）
+					await GameApp.EnterGameAsync();
+
+					// 2. 场景加载完成后，再获取 LevelManager 并准备关卡
+					LevelManager levelManager = UnityEngine.Object.FindObjectOfType<LevelManager>();
+					if (levelManager == null)
+					{
+						Debug.LogError("GameScene 加载完成，但仍找不到 LevelManager！");
+						return;
+					}
+
 					levelManager.EnsureCurrentLevelReadyForPlay();
 					BubbleGameFlow.IsInMainMenu = false;
 					Time.timeScale = 1f;
 
-					// 打开游戏过程 UI
+					// 3. 打开游戏过程 UI
 					await GameModule.UI.ShowUIAsyncAwait<GamePlayUI>();
 
-					// 关闭主菜单
+					// 4. 关闭主菜单
 					Close();
 				}, "正在进入关卡...");
 			}
@@ -204,36 +202,37 @@ namespace GameLogic
 				_isStartingGame = false;
 			}
 		}
-		private void OnClickExitGameBtn()
-		{
-			GameAudioManager.PlayButtonClick();
-			Application.Quit();
-		}
+
 		private void OnClickSettingsBtn()
 		{
 			GameAudioManager.PlayButtonClick();
 			GameModule.UI.ShowUIAsync<SettingsGameUI>();
 		}
+
 		private void OnClickxiaochenxuBtn()
 		{
 			GameAudioManager.PlayButtonClick();
-			GameModule.UI.ShowUI<XiaochenxuGameUI>(); 
+			GameModule.UI.ShowUIAsync<XiaochenxuGameUI>();
 		}
+
 		private void OnClickfengxingBtn()
 		{
 			GameAudioManager.PlayButtonClick();
 			GameModule.UI.ShowUIAsync<ShareGameUI>();
 		}
+
 		private void OnClickqiandaoBtn()
 		{
 			GameAudioManager.PlayButtonClick();
 			GameModule.UI.ShowUIAsync<SignInGameUI>();
 		}
+
 		private void OnClickTiaddBtn()
 		{
 			GameAudioManager.PlayButtonClick();
 			GameModule.UI.ShowUIAsync<StaminaAddUI>();
 		}
+
 		#endregion
 	}
 }

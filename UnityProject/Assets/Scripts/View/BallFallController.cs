@@ -1,4 +1,3 @@
-
 using System;
 using System.Collections.Generic;
 using UnityEngine;
@@ -235,11 +234,11 @@ namespace HexBubble
         [Header("物理设置")]
         [SerializeField]
         private CollisionDetectionMode collisionMode =
-            CollisionDetectionMode.ContinuousDynamic;
+            CollisionDetectionMode.Discrete;
 
         [SerializeField]
         private RigidbodyInterpolation interpolation =
-            RigidbodyInterpolation.Interpolate;
+            RigidbodyInterpolation.None;
 
         [SerializeField]
         private float angularDragValue = 0.05f;
@@ -291,6 +290,7 @@ namespace HexBubble
         private Vector3 squashWorldNormal = Vector3.up;
         private float rhythmCooldown;
         private float pegDeflectTimer;
+        private float activeFallElapsed;
 
         private readonly List<Collider> ignoredGridColliders =
             new List<Collider>(32);
@@ -500,7 +500,12 @@ namespace HexBubble
             isPassingUnderGrid = passUnderGrid;
             isFloatingDrop = true;
             keepOrderlyColumn = !skipInitialBoardSink;
-            useMatchedGridEnvelope = false;
+            if (activeGrid != null)
+                cachedGrid = activeGrid;
+            else if (cachedGrid == null)
+                cachedGrid = FindObjectOfType<BallGrid>();
+            // 非下穿悬空球若滚落过程中横向偏到侧方静止球阵上，同样启用顶面包络平滑越过，杜绝与侧方静止球穿模
+            useMatchedGridEnvelope = hugSlopeOnFall && bridgeMatchedOverGridGaps && cachedGrid != null && !isPassingUnderGrid;
             RestoreIgnoredGridColliders();
 
             if (isPassingUnderGrid)
@@ -544,6 +549,7 @@ namespace HexBubble
             squashTimer = 0f;
             squashStrength = 0f;
             pegDeflectTimer = 0f;
+            activeFallElapsed = 0f;
 
             enabled = true;
         }
@@ -742,6 +748,13 @@ namespace HexBubble
 
         private void IgnoreActiveGridBalls(BallGrid activeGrid)
         {
+            // FallingBall 与 GridBall 已在 BallDetachManager.Awake 中通过 Physics.IgnoreLayerCollision 全局忽略，
+            // 不再逐个遍历上千颗网格球调用 Physics.IgnoreCollision，彻底消除大量球同时掉落时的主线程卡顿。
+            int fallingLayer = LayerMask.NameToLayer("FallingBall");
+            int gridLayer = LayerMask.NameToLayer("GridBall");
+            if (fallingLayer != -1 && gridLayer != -1 && Physics.GetIgnoreLayerCollision(gridLayer, fallingLayer))
+                return;
+
             if (ballCollider == null)
                 return;
 
@@ -990,6 +1003,8 @@ namespace HexBubble
             if (!isFalling)
                 return;
 
+            activeFallElapsed += Time.fixedDeltaTime;
+
             if (isDetaching)
             {
                 UpdateDetach();
@@ -1230,19 +1245,117 @@ namespace HexBubble
         }
 
         /// <summary>
-        /// 掉落球之间的柔性防穿模：
-        /// 保持 FallingBall 彼此不触发刚体碰撞/反弹，仅在两球三维距离小于半径和时沿斜板平面平滑错开，
-        /// 并轻微吸收相向靠近速度，避免穿模重叠又不会炸开乱弹。
+        /// 是否仍有掉落球停留在球阵底部安全距离以内。
+        /// 只要所有掉落球都离开球阵底部超过指定球径倍率（或超过最大阻塞时间兜底），就允许发射下一颗。
+        /// </summary>
+        public static bool HasFallerNearGrid(
+            BallGrid activeGrid,
+            float fallbackRadius,
+            float clearanceDiameters = 2.0f,
+            float maxBlockSeconds = 0.6f)
+        {
+            int count = activeFallers.Count;
+            if (count == 0)
+                return false;
+
+            // 先确定斜面法线和向下的斜坡方向
+            Vector3 normal = Vector3.up;
+
+            for (int i = 0; i < count; i++)
+            {
+                BallFallController f = activeFallers[i];
+                if (f != null && f.isFalling && f.gridLayout != null)
+                {
+                    normal = f.gridLayout.SurfaceNormal;
+                    break;
+                }
+            }
+
+            if (normal.sqrMagnitude < 0.001f)
+                normal = Vector3.up;
+            normal.Normalize();
+
+            Vector3 downSlope = Vector3.ProjectOnPlane(Physics.gravity, normal);
+            if (downSlope.sqrMagnitude < 0.001f)
+                downSlope = Vector3.down;
+            else
+                downSlope.Normalize();
+
+            // 找出当前球阵最靠下（沿 downSlope 投影最大）的那颗球的位置作为基准线
+            bool hasGridBottom = false;
+            float gridBottomProj = float.NegativeInfinity;
+
+            if (activeGrid != null)
+            {
+                // 从最底行向上找第一个非空行即停止，复杂度从 O(1000) 降到 O(20)
+                for (int r = activeGrid.RowCount - 1; r >= 0; r--)
+                {
+                    bool rowFound = false;
+                    for (int c = 0; c < activeGrid.ColumnCount; c++)
+                    {
+                        BallView b = activeGrid.GetBall(new GridPosition(r, c));
+                        if (b == null || b.IsReleased)
+                            continue;
+
+                        rowFound = true;
+                        float proj = Vector3.Dot(b.transform.position, downSlope);
+                        if (!hasGridBottom || proj > gridBottomProj)
+                        {
+                            hasGridBottom = true;
+                            gridBottomProj = proj;
+                        }
+                    }
+
+                    if (rowFound)
+                        break;
+                }
+            }
+
+            // 球阵已经清空时，不阻挡（交由结算逻辑处理）
+            if (!hasGridBottom)
+                return false;
+
+            float diameter = Mathf.Max(0.1f, fallbackRadius * 2f);
+            float requiredClearance = diameter * Mathf.Max(0f, clearanceDiameters);
+
+            for (int i = 0; i < count; i++)
+            {
+                BallFallController f = activeFallers[i];
+                if (f == null || !f.isFalling || f.body == null)
+                    continue;
+
+                // 超过最大阻塞时间直接放行，避免个别球被木桩/凹槽挡住导致手感卡死
+                if (maxBlockSeconds > 0f && f.activeFallElapsed >= maxBlockSeconds)
+                    continue;
+
+                // 刚脱离球阵的瞬间先短暂锁一下
+                if (f.isDetaching)
+                    return true;
+
+                float ballProj = Vector3.Dot(f.body.position, downSlope);
+                if (ballProj - gridBottomProj < requiredClearance)
+                    return true;
+            }
+
+            return false;
+        }
+
+        private static float lastSoftSeparationFixedTime = -1f;
+
+        /// <summary>
+        /// 高效单遍成对防穿模（每个物理帧只执行一次 i &lt; j 成对遍历 + AABB 快速剔除）：
+        /// 消除球与悬空掉落球之间始终保持不穿模，且不重复计算、不做 36 颗硬截断，兼顾不穿模与高帧率。
         /// </summary>
         private void ApplySoftBallSeparation()
         {
-            int count = activeFallers.Count;
-            if (count <= 1 || body == null)
+            float now = Time.fixedTime;
+            if (Mathf.Approximately(lastSoftSeparationFixedTime, now))
                 return;
+            lastSoftSeparationFixedTime = now;
 
-            Vector3 myPos = body.position;
-            Vector3 myVel = body.velocity;
-            float myRadius = cachedRollRadius;
+            int count = activeFallers.Count;
+            if (count <= 1)
+                return;
 
             Vector3 normal = cachedSurfaceNormal.sqrMagnitude > 0.001f
                 ? cachedSurfaceNormal
@@ -1253,82 +1366,97 @@ namespace HexBubble
             Vector3 lateral = Vector3.Cross(normal, downSlope);
             lateral = lateral.sqrMagnitude > 0.0001f ? lateral.normalized : Vector3.right;
 
-            Vector3 totalOffset = Vector3.zero;
-            Vector3 totalVelAdjust = Vector3.zero;
-            int overlapCount = 0;
-
-            for (int i = 0; i < count; i++)
-            {
-                BallFallController other = activeFallers[i];
-                if (other == null || other == this || !other.isFalling || other.isDetaching || other.body == null)
-                    continue;
-
-                float minDist = (myRadius + other.cachedRollRadius) * softSeparationPadding;
-                Vector3 delta = myPos - other.body.position;
-                float sqrDist = delta.sqrMagnitude;
-                if (sqrDist >= minDist * minDist)
-                    continue;
-
-                float dist = Mathf.Sqrt(sqrDist);
-                float overlap = minDist - dist;
-
-                // 投影到斜板平面内错开，避免把球顶离木板或干扰法向律动高度
-                Vector3 planar = Vector3.ProjectOnPlane(delta, normal);
-                Vector3 sepDir;
-                if (planar.sqrMagnitude > 0.0001f)
-                {
-                    sepDir = planar.normalized;
-                }
-                else
-                {
-                    float side = GetInstanceID() > other.GetInstanceID() ? 1f : -1f;
-                    sepDir = lateral * side;
-                }
-
-                // 若两球几乎在同一竖列前后追尾，轻微偏向左右侧绕开，不把后球顶回坡上
-                float slopeAlign = Vector3.Dot(sepDir, downSlope);
-                float lateralAlign = Vector3.Dot(sepDir, lateral);
-                if (Mathf.Abs(slopeAlign) > 0.72f && Mathf.Abs(lateralAlign) < 0.32f)
-                {
-                    float side = GetInstanceID() > other.GetInstanceID() ? 1f : -1f;
-                    sepDir = (sepDir + lateral * (side * 0.55f)).normalized;
-                }
-
-                float pushMag = overlap * 0.5f * softSeparationStiffness;
-                totalOffset += sepDir * pushMag;
-                overlapCount++;
-
-                // 仅柔和消去彼此“相向靠近”的速度分量，不产生反向弹开
-                if (softSeparationVelocityDamp > 0f)
-                {
-                    float approach = Vector3.Dot(other.body.velocity - myVel, sepDir);
-                    if (approach > 0f)
-                        totalVelAdjust += sepDir * (approach * 0.5f * softSeparationVelocityDamp);
-                }
-            }
-
-            if (overlapCount == 0)
-                return;
-
             float maxStep = Mathf.Max(0.02f, maxSeparationStep);
-            if (totalOffset.sqrMagnitude > maxStep * maxStep)
-                totalOffset = totalOffset.normalized * maxStep;
+            float maxAbsX = softSeparationMaxAbsX;
+            float padding = softSeparationPadding;
+            float stiffness = softSeparationStiffness;
+            float velDamp = softSeparationVelocityDamp;
 
-            Vector3 nextPos = myPos + totalOffset;
-            if (Mathf.Abs(nextPos.x) > softSeparationMaxAbsX && Mathf.Abs(nextPos.x) > Mathf.Abs(myPos.x))
+            for (int i = 0; i < count - 1; i++)
             {
-                nextPos.x = Mathf.Clamp(nextPos.x, -softSeparationMaxAbsX, softSeparationMaxAbsX);
-            }
+                BallFallController a = activeFallers[i];
+                if (a == null || !a.isFalling || a.isDetaching || a.body == null || !a.preventOverlapWithFallingBalls)
+                    continue;
 
-            body.position = nextPos;
+                Vector3 posA = a.body.position;
+                float rA = a.cachedRollRadius;
 
-            if (totalVelAdjust.sqrMagnitude > 0.00001f)
-            {
-                // 限制横向/平面修正速度，保持平滑跟流而不弹跳
-                float maxVelFix = 2.5f;
-                if (totalVelAdjust.sqrMagnitude > maxVelFix * maxVelFix)
-                    totalVelAdjust = totalVelAdjust.normalized * maxVelFix;
-                body.velocity = myVel + totalVelAdjust;
+                for (int j = i + 1; j < count; j++)
+                {
+                    BallFallController b = activeFallers[j];
+                    if (b == null || !b.isFalling || b.isDetaching || b.body == null || !b.preventOverlapWithFallingBalls)
+                        continue;
+
+                    Vector3 posB = b.body.position;
+                    float minDist = (rA + b.cachedRollRadius) * padding;
+
+                    // 极速 1D AABB 预剔除（95% 不重叠球对 2 次减法直接跳过）
+                    float dx = posA.x - posB.x;
+                    if (dx >= minDist || dx <= -minDist)
+                        continue;
+                    float dy = posA.y - posB.y;
+                    if (dy >= minDist || dy <= -minDist)
+                        continue;
+                    float dz = posA.z - posB.z;
+                    if (dz >= minDist || dz <= -minDist)
+                        continue;
+
+                    float sqrDist = dx * dx + dy * dy + dz * dz;
+                    if (sqrDist >= minDist * minDist)
+                        continue;
+
+                    float dist = Mathf.Sqrt(sqrDist);
+                    float overlap = minDist - dist;
+                    Vector3 delta = new Vector3(dx, dy, dz);
+
+                    Vector3 planar = Vector3.ProjectOnPlane(delta, normal);
+                    Vector3 sepDir;
+                    if (planar.sqrMagnitude > 0.0001f)
+                    {
+                        sepDir = planar.normalized;
+                    }
+                    else
+                    {
+                        float side = a.GetInstanceID() > b.GetInstanceID() ? 1f : -1f;
+                        sepDir = lateral * side;
+                    }
+
+                    // 追尾时轻微左右错开，避免把后球顶回坡上
+                    float slopeAlign = Vector3.Dot(sepDir, downSlope);
+                    float lateralAlign = Vector3.Dot(sepDir, lateral);
+                    if (Mathf.Abs(slopeAlign) > 0.72f && Mathf.Abs(lateralAlign) < 0.32f)
+                    {
+                        float side = a.GetInstanceID() > b.GetInstanceID() ? 1f : -1f;
+                        sepDir = (sepDir + lateral * (side * 0.55f)).normalized;
+                    }
+
+                    float pushMag = Mathf.Min(maxStep, overlap * 0.5f * stiffness);
+                    Vector3 push = sepDir * pushMag;
+
+                    Vector3 nextA = posA + push;
+                    Vector3 nextB = posB - push;
+                    if (Mathf.Abs(nextA.x) > maxAbsX && Mathf.Abs(nextA.x) > Mathf.Abs(posA.x))
+                        nextA.x = Mathf.Clamp(nextA.x, -maxAbsX, maxAbsX);
+                    if (Mathf.Abs(nextB.x) > maxAbsX && Mathf.Abs(nextB.x) > Mathf.Abs(posB.x))
+                        nextB.x = Mathf.Clamp(nextB.x, -maxAbsX, maxAbsX);
+
+                    a.body.position = nextA;
+                    b.body.position = nextB;
+                    posA = nextA;
+
+                    if (velDamp > 0f)
+                    {
+                        Vector3 velA = a.body.velocity;
+                        Vector3 velB = b.body.velocity;
+                        float approach = Vector3.Dot(velB - velA, sepDir);
+                        if (approach > 0f)
+                        {
+                            Vector3 velFix = sepDir * Mathf.Min(2.5f, approach * 0.5f * velDamp);
+                            a.body.velocity = velA + velFix;
+                            b.body.velocity = velB - velFix;
+                        }
+                    }
+                }
             }
         }
 
@@ -1378,6 +1506,7 @@ namespace HexBubble
             squashTimer = 0f;
             squashStrength = 0f;
             pegDeflectTimer = 0f;
+            activeFallElapsed = 0f;
 
             RestoreIgnoredGridColliders();
             RestoreColliderMaterial();
@@ -1412,6 +1541,7 @@ namespace HexBubble
             squashTimer = 0f;
             squashStrength = 0f;
             pegDeflectTimer = 0f;
+            activeFallElapsed = 0f;
             OnFallFinished = null;
 
             RestoreIgnoredGridColliders();
@@ -1440,6 +1570,7 @@ namespace HexBubble
             squashTimer = 0f;
             squashStrength = 0f;
             pegDeflectTimer = 0f;
+            activeFallElapsed = 0f;
 
             RestoreIgnoredGridColliders();
             RestoreColliderMaterial();

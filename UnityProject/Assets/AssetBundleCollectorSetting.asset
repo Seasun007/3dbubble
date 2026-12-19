@@ -82,12 +82,20 @@ MonoBehaviour:
       AssetTags: 
       ActiveRuleName: EnableGroup
       Collectors:
-      - CollectPath: Assets/AssetRaw/Scenes
-        CollectorGUID: 
+      - CollectPath: Assets/Scenes/mainScene.unity
+        CollectorGUID: 9fc0d4010bbf28b4594072e72b8655ab
         CollectorType: 0
         AddressRuleName: AddressByFileName
         PackRuleName: PackDirectory
         FilterRuleName: CollectScene
+        AssetTags: 
+        UserData: 
+      - CollectPath: Assets/Scenes/gameScene.unity
+        CollectorGUID: 472da2de13b86814e91c5b5b909b590f
+        CollectorType: 0
+        AddressRuleName: AddressByFileName
+        PackRuleName: PackDirectory
+        FilterRuleName: CollectAll
         AssetTags: 
         UserData: 
     - GroupName: UI
@@ -128,12 +136,4 @@ MonoBehaviour:
       GroupDesc: 
       AssetTags: 
       ActiveRuleName: EnableGroup
-      Collectors:
-      - CollectPath: Assets/AssetRaw/New Folder
-        CollectorGUID: fca769802b0460d44b3d4193c607f391
-        CollectorType: 0
-        AddressRuleName: AddressByFileName
-        PackRuleName: PackDirectory
-        FilterRuleName: CollectAll
-        AssetTags: 
-        UserData: 
+      Collectors: []

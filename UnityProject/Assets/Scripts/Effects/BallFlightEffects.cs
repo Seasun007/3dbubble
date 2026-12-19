@@ -73,6 +73,12 @@ namespace HexBubble
         [Tooltip("拖尾星尘粒子的生成间距（世界单位）")]
         [SerializeField, Min(0.08f)] private float trailParticleSpacing = 0.26f;
 
+        [Header("Launch Visual Boost")]
+        [Tooltip("发射后拖尾强化加粗提亮的持续时间（秒），与出膛加速期对齐")]
+        [SerializeField, Min(0f)] private float launchTrailBoostDuration = 0.14f;
+
+        [SerializeField, Range(0f, 0.8f)] private float launchTrailWidthBoost = 0.35f;
+
         [Header("Impact & Pop")]
         [Tooltip("一次冲击特效的基础时长（秒）")]
         [SerializeField, Min(0.05f)] private float impactDuration = 0.36f;
@@ -250,6 +256,7 @@ namespace HexBubble
         private readonly List<ChainArc> chainArcs = new List<ChainArc>(MaxChainArcs);
 
         private bool trailActive;
+        private float trailStartTime;
         private float trailEndTime;
         private float trailEmitDistAccum;
 
@@ -334,7 +341,7 @@ namespace HexBubble
             pass.mesh = new Mesh();
             pass.mesh.name = meshName;
             pass.mesh.MarkDynamic();
-            pass.mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+            pass.mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt16;
             pass.filter.sharedMesh = pass.mesh;
 
             if (overrideMat != null)
@@ -554,6 +561,7 @@ namespace HexBubble
 
             trail.Clear();
             trailActive = true;
+            trailStartTime = Time.time;
             trailEndTime = Time.time;
             trailEmitDistAccum = 0f;
         }
@@ -890,29 +898,32 @@ namespace HexBubble
         private void SpawnMuzzleParticles(Vector3 pos, Vector2 dir, Color color, float radius)
         {
             float baseAngle = Mathf.Atan2(dir.y, dir.x);
-            int count = 9;
+            int count = 14;
 
             for (int i = 0; i < count; i++)
             {
-                float angle = baseAngle + NextRange(-0.55f, 0.55f);
-                float spd = radius * NextRange(10f, 20f);
-                bool isStar = (i % 3) == 0;
+                // 前 4 颗集中沿着正前方高速喷出，其余呈扇形散开
+                float spread = i < 4 ? 0.22f : 0.62f;
+                float angle = baseAngle + NextRange(-spread, spread);
+                float spd = radius * (i < 4 ? NextRange(18f, 28f) : NextRange(10f, 21f));
+                bool isStar = (i % 4) == 0;
+                bool isStreak = !isStar && (i % 2) == 1;
 
                 SpawnParticle(new BurstParticle
                 {
-                    position = pos + new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f) * (radius * 0.25f),
+                    position = pos + new Vector3(Mathf.Cos(angle), Mathf.Sin(angle), 0f) * (radius * 0.22f),
                     velocity = new Vector3(Mathf.Cos(angle) * spd, Mathf.Sin(angle) * spd, 0f),
-                    color = Color.Lerp(color, Color.white, isStar ? 0.65f : 0.35f),
-                    size = radius * (isStar ? NextRange(0.36f, 0.56f) : NextRange(0.18f, 0.30f)),
-                    endSizeScale = 0.1f,
+                    color = Color.Lerp(color, Color.white, isStar ? 0.72f : (isStreak ? 0.60f : 0.32f)),
+                    size = radius * (isStar ? NextRange(0.42f, 0.66f) : NextRange(0.20f, 0.34f)),
+                    endSizeScale = 0.08f,
                     rotation = angle,
-                    angularSpeed = isStar ? NextRange(-9f, 9f) : 0f,
+                    angularSpeed = isStar ? NextRange(-10f, 10f) : 0f,
                     age = 0f,
-                    lifetime = NextRange(0.18f, 0.32f),
-                    drag = 5.5f,
-                    gravity = 0.6f,
+                    lifetime = NextRange(0.16f, 0.30f),
+                    drag = isStreak ? 4.8f : 5.6f,
+                    gravity = 0.45f,
                     twinklePhase = NextRange(0f, Mathf.PI * 2f),
-                    stretch = isStar ? 0f : 0.35f,
+                    stretch = isStreak ? 0.68f : (isStar ? 0f : 0.32f),
                     tile = isStar ? AtlasTile.StarSparkle : AtlasTile.SoftGlow,
                     additive = true
                 });
@@ -1443,7 +1454,19 @@ namespace HexBubble
             if (count < 2)
                 return;
 
-            float baseWidth = ballRadius * trailWidthScale;
+            float launchBoost = 0f;
+            if (trailActive && launchTrailBoostDuration > 0.001f)
+            {
+                float elapsed = now - trailStartTime;
+                if (elapsed < launchTrailBoostDuration)
+                {
+                    float u = 1f - Mathf.Clamp01(elapsed / launchTrailBoostDuration);
+                    launchBoost = u * u;
+                }
+            }
+
+            float baseWidth = ballRadius * trailWidthScale * (1f + launchBoost * launchTrailWidthBoost);
+            float alphaBoost = 1f + launchBoost * 0.25f;
 
             // 层 1 (Alpha 主体层)：饱满彩晕光带，确保在浅色木板上清晰醒目
             Color outerBodyCol = trailRawColor;
@@ -1466,7 +1489,7 @@ namespace HexBubble
                 count,
                 baseWidth * 1.25f,
                 midGlowCol,
-                trailAlpha * 0.78f * fade,
+                Mathf.Min(1f, trailAlpha * 0.78f * fade * alphaBoost),
                 widthPower: 0.95f,
                 alphaPower: 1.20f,
                 pulseStrength: 0.16f,
@@ -1480,7 +1503,7 @@ namespace HexBubble
                 count,
                 baseWidth * 0.48f,
                 coreCol,
-                trailAlpha * 0.95f * fade,
+                Mathf.Min(1f, trailAlpha * 0.95f * fade * alphaBoost),
                 widthPower: 1.25f,
                 alphaPower: 1.50f,
                 pulseStrength: 0.08f,
@@ -1784,6 +1807,29 @@ namespace HexBubble
                 if (imp.contracting && t < 0.62f)
                 {
                     DrawSnapTether(imp, t);
+                }
+
+                // 发射出膛：额外绘制一道沿发射方向的前向推进爆焰
+                if (imp.kind == BallImpactKind.Muzzle && t < 0.52f)
+                {
+                    float mu = t / 0.52f;
+                    float mFade = (1f - mu) * (1f - mu);
+                    Vector3 fwd = new Vector3(imp.normal.x, imp.normal.y, 0f);
+                    if (fwd.sqrMagnitude > 0.0001f)
+                    {
+                        fwd.Normalize();
+                        float halfLen = imp.radius * (1.15f + 1.05f * easeOut);
+                        float halfWid = imp.radius * (0.68f * (1f - mu * 0.55f));
+                        Vector3 flameCenter = imp.position + fwd * (halfLen * 0.68f);
+
+                        Color outerFlame = Color.Lerp(imp.color, Color.white, 0.35f);
+                        outerFlame.a = mFade * 0.78f;
+                        AddOrientedSprite(additivePass, flameCenter, fwd, halfLen, halfWid, outerFlame, AtlasTile.SoftGlow);
+
+                        Color innerFlame = Color.Lerp(imp.color, Color.white, 0.85f);
+                        innerFlame.a = mFade * 0.96f;
+                        AddOrientedSprite(additivePass, flameCenter - fwd * (halfLen * 0.12f), fwd, halfLen * 0.72f, halfWid * 0.52f, innerFlame, AtlasTile.SoftGlow);
+                    }
                 }
 
                 // 瞬时中心柔光核 + 旋转星芒爆闪

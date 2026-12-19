@@ -12,7 +12,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 673531457f6de664ca54184343320da8, type: 3}
   m_Name: SDKConfigAsset
   m_EditorClassIdentifier: 
-  CurrentGameType: 0
+  CurrentGameType: 1
   AllGameConfigs:
   - InspectorTitle: "[None] \u4E13\u5C5E\u914D\u7F6E"
     GameType: 0
@@ -61,58 +61,11 @@ MonoBehaviour:
       StoreFeedContentId1: 
       StoreFeedContentId2: 
       StoreFeedContentId3: 
-  - InspectorTitle: "[DemoGameA] \u4E13\u5C5E\u914D\u7F6E"
+  - InspectorTitle: "[XXASJ] \u4E13\u5C5E\u914D\u7F6E"
     GameType: 1
     WechatConfig:
-      AppId: 
-      GameId: 
-      EnableAutoLogin: 0
-      OpenIdServerUrl: 
-      VideoAdId: 
-      InterstitialAdId: 
-      ShareTitle: 
-      ShareImageUrl: 
-      EnableDnSdkReport: 0
-      UserActionSetId: 
-      SecretKey: 
-      StoreFeedContentId1: 
-      StoreFeedContentId2: 
-      StoreFeedContentId3: 
-    DouyinConfig:
-      AppId: 
-      GameId: 
-      EnableAutoLogin: 0
-      OpenIdServerUrl: 
-      VideoAdId: 
-      InterstitialAdId: 
-      ShareTitle: 
-      ShareImageUrl: 
-      EnableDnSdkReport: 0
-      UserActionSetId: 
-      SecretKey: 
-      StoreFeedContentId1: 
-      StoreFeedContentId2: 
-      StoreFeedContentId3: 
-    EditorConfig:
-      AppId: 
-      GameId: 
-      EnableAutoLogin: 0
-      OpenIdServerUrl: 
-      VideoAdId: 
-      InterstitialAdId: 
-      ShareTitle: 
-      ShareImageUrl: 
-      EnableDnSdkReport: 0
-      UserActionSetId: 
-      SecretKey: 
-      StoreFeedContentId1: 
-      StoreFeedContentId2: 
-      StoreFeedContentId3: 
-  - InspectorTitle: "[DemoGameB] \u4E13\u5C5E\u914D\u7F6E"
-    GameType: 2
-    WechatConfig:
-      AppId: 
-      GameId: 
+      AppId: wx30983c68e914ef20
+      GameId: XXASJ
       EnableAutoLogin: 0
       OpenIdServerUrl: 
       VideoAdId: 

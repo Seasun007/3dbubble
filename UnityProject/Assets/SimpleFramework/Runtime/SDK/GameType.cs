@@ -10,10 +10,7 @@ namespace SimpleFramework
         [InspectorName("默认测试项目")]
         None = 0,
 
-        [InspectorName("示例小游戏 A")]
-        DemoGameA = 1,
-
-        [InspectorName("示例小游戏 B")]
-        DemoGameB = 2,
+        [InspectorName("熊熊爱收集")]
+        XXASJ = 1,
     }
 }

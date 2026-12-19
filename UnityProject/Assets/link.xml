@@ -12,4 +12,28 @@
         <type fullname="TiktokFileSystem" preserve="all" />
         <type fullname="GooglePlayFileSystem" preserve="all" />
     </assembly>
+
+    <!-- 保护通过 YooAsset 动态加载的 gameScene.unity / Prefab 所需引擎组件，防止 Strip Engine Code 误裁 (如 Class ID 64 MeshCollider) -->
+    <assembly fullname="UnityEngine.PhysicsModule" ignoreIfMissing="1">
+        <type fullname="UnityEngine.MeshCollider" preserve="all" />
+        <type fullname="UnityEngine.BoxCollider" preserve="all" />
+        <type fullname="UnityEngine.SphereCollider" preserve="all" />
+        <type fullname="UnityEngine.CapsuleCollider" preserve="all" />
+        <type fullname="UnityEngine.Rigidbody" preserve="all" />
+    </assembly>
+    <assembly fullname="UnityEngine.CoreModule" ignoreIfMissing="1">
+        <type fullname="UnityEngine.LineRenderer" preserve="all" />
+        <type fullname="UnityEngine.TrailRenderer" preserve="all" />
+        <type fullname="UnityEngine.SpriteRenderer" preserve="all" />
+        <type fullname="UnityEngine.MeshRenderer" preserve="all" />
+        <type fullname="UnityEngine.MeshFilter" preserve="all" />
+    </assembly>
+    <assembly fullname="UnityEngine.AudioModule" ignoreIfMissing="1">
+        <type fullname="UnityEngine.AudioSource" preserve="all" />
+        <type fullname="UnityEngine.AudioClip" preserve="all" />
+        <type fullname="UnityEngine.AudioListener" preserve="all" />
+    </assembly>
+    <assembly fullname="UnityEngine.ParticleSystemModule" ignoreIfMissing="1">
+        <type fullname="UnityEngine.ParticleSystem" preserve="all" />
+    </assembly>
 </linker>

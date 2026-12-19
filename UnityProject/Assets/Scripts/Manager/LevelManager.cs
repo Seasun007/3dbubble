@@ -314,7 +314,8 @@ namespace HexBubble
                     if (colorIndex < 0)
                         continue;
 
-                    BallView ball = pool.Get(colorIndex);
+                    bool isStone = data.IsCellStone(c, r);
+                    BallView ball = pool.Get(isStone ? BallView.StoneColorIndex : colorIndex);
                     if (ball == null)
                     {
                         Debug.LogWarning(
@@ -323,7 +324,8 @@ namespace HexBubble
                     }
 
                     ball.transform.localScale = Vector3.one * ballScale;
-                    ball.SetLocked(data.IsCellLocked(c, r));
+                    if (!isStone)
+                        ball.SetLocked(data.IsCellLocked(c, r));
                     grid.TryPlaceBall(ball, new GridPosition(r, c));
                 }
             }

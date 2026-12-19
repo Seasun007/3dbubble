@@ -181,7 +181,8 @@ namespace GameLogic
 			{
 				Close();
 				GameModule.UI.CloseUI<GamePlayUI>();
-				await GameModule.UI.ShowUIAsyncAwait<GameMainUI>();
+				// 卸载 gameScene、释放资源句柄、恢复 mainScene，并重新打开 GameMainUI
+				await GameApp.ReturnHomeAsync();
 			}, "正在返回主页...").Forget();
 		}
 		#endregion

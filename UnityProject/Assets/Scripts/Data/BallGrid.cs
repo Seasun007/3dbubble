@@ -1,7 +1,7 @@
-
 using System.Collections;
 using UnityEngine;
 using System.Collections.Generic;
+
 namespace HexBubble
 {
     public class BallGrid : MonoBehaviour
@@ -26,6 +26,10 @@ namespace HexBubble
         private AnimationCurve shiftCurve =
             AnimationCurve.EaseInOut(0f, 0f, 1f, 1f);
 
+        [Tooltip("所有掉落球落到发射点上方多少距离后，允许球阵前移")]
+        [SerializeField, Min(0f)]
+        private float shiftTriggerAboveLauncher = 2.0f;
+
         private bool isShifting;
         private bool pendingForwardShift;
 
@@ -42,6 +46,13 @@ namespace HexBubble
         public int RowParityOffset => layout != null ? layout.RowParityOffset : 0;
         public bool IsShifting => isShifting;
         public bool HasPendingForwardShift => pendingForwardShift;
+
+        /// <summary>
+        /// 只要“正在前移”或“待前移”或“最前排已经全空（哪怕 RequestShiftForward 还没来得及调用）”，
+        /// 立刻锁死发射，从根源上杜绝抢发。
+        /// </summary>
+        public bool ShouldBlockNewShotForShift =>
+            isShifting || pendingForwardShift || NeedsForwardShift();
 
         public void GetNeighbors(GridPosition pos, List<GridPosition> results)
         {
@@ -165,10 +176,8 @@ namespace HexBubble
 
             cells[position.Row, position.Col] = ball;
             TotalBallCount++;
-            if (ball.ColorType != BonusBallManager.BonusColorIndex)
+            if (ball.ColorType >= 0)
                 NormalBallCount++;
-
-            
 
             ball.transform.position =
                 GetWorldPosition(position);
@@ -202,7 +211,7 @@ namespace HexBubble
 
             cells[pos.Row, pos.Col] = null;
             TotalBallCount = Mathf.Max(0, TotalBallCount - 1);
-            if (ball.ColorType != BonusBallManager.BonusColorIndex)
+            if (ball.ColorType >= 0)
                 NormalBallCount = Mathf.Max(0, NormalBallCount - 1);
 
             ball.ClearGridPosition();
@@ -382,14 +391,6 @@ namespace HexBubble
 
         /// <summary>
         /// 在球阵顶部（行 0 之前，最远离发射口的一侧）插入若干空行。
-        ///
-        /// 行号方向：GetLocalPosition 用 -Row * verticalSpacing，
-        /// 行号越大越靠近发射口，所以行 0 是球阵最上方/最远端，
-        /// 也就是视觉上的「最后面」。
-        ///
-        /// 插入后已有球整体下移 count 行（行号 +count），
-        /// 世界位置保持不变（原点不下移），新增的 0..count-1 行留空给奖励球。
-        /// 返回插入后的起始行号（恒为 0）。
         /// </summary>
         public int PrependEmptyRows(int count)
         {
@@ -399,7 +400,6 @@ namespace HexBubble
             BallView[,] expanded =
                 new BallView[rowCount + count, columnCount];
 
-            // 已有球整体下移 count 行
             for (int r = 0; r < rowCount; r++)
             {
                 for (int c = 0; c < columnCount; c++)
@@ -411,8 +411,6 @@ namespace HexBubble
             cells = expanded;
             rowCount += count;
 
-            // 已有球的行号变了（+count），但世界位置和奇偶行横向交错都要保持在原处，
-            // 因此立即把原点上移 count 行并同步奇偶行偏移，避免首帧瞬移再回弹及网格错位。
             targetLocalOrigin.y += layout.VerticalSpacing * count;
             layout.SetLocalOrigin(targetLocalOrigin);
             layout.AddRowParityOffset(count);
@@ -428,13 +426,6 @@ namespace HexBubble
 
         /// <summary>
         /// 在球阵末尾（行号最大的位置，最靠近发射口）追加若干空行。
-        ///
-        /// 与 ShiftBackwardOneRow 的区别：
-        /// ShiftBackwardOneRow 是「内容整体往后挪，行数+1，原点跟着上移」，
-        /// 本方法则是直接扩出末尾空行，已有球的行号与世界位置都保持不变，
-        /// 原点无需移动，适合用来放奖励球。
-        ///
-        /// 返回追加后的起始行号（即追加前的最末行 + 1）。
         /// </summary>
         public int AppendEmptyRows(int count)
         {
@@ -457,9 +448,6 @@ namespace HexBubble
             cells = expanded;
             rowCount += count;
 
-            // 行号向下增长（GetLocalPosition 里是 -Row * verticalSpacing），
-            // 追加的行自然落在更靠下的位置，已有球的行号不变、位置也不变，
-            // 所以原点不需要移动。
             RefreshBallWorldPositions();
 
             StartShiftAnimation();
@@ -479,14 +467,8 @@ namespace HexBubble
                 return;
             }
 
-            if (!CanExecutePendingForwardShift())
-            {
-                pendingForwardShift = true;
-                return;
-            }
-
-            pendingForwardShift = false;
-            ExecuteAllPossibleForwardShifts();
+            // 不在消除当帧立刻前移，统一延迟到下一帧 Update() 检查掉落球距离后再执行
+            pendingForwardShift = true;
         }
 
         public void TryFlushPendingForwardShift()
@@ -524,7 +506,6 @@ namespace HexBubble
 
         /// <summary>
         /// 查询指定世界位置所在纵向通道（当前行至最前排）是否仍有静止网格球，并返回当前近似行号。
-        /// 供同色消除球在球阵顶面跨空位律动滚落时使用。
         /// </summary>
         public bool TryGetTopEnvelopeAhead(
             Vector3 worldPosition,
@@ -545,9 +526,15 @@ namespace HexBubble
             int startRow = Mathf.Clamp(Mathf.CeilToInt(approxRow - 0.55f), 0, rowCount);
             float maxDx = hSpacing * laneHalfWidthInSpacings;
 
+            // 只扫描落点 X 附近的 4~5 列而非整行 20 列，大幅降低大量掉落球每物理帧查询开销
+            int approxCol = Mathf.RoundToInt((localPos.x - layout.LocalOrigin.x) / hSpacing);
+            int colRadius = Mathf.CeilToInt(laneHalfWidthInSpacings) + 1;
+            int minCol = Mathf.Clamp(approxCol - colRadius, 0, columnCount - 1);
+            int maxCol = Mathf.Clamp(approxCol + colRadius, 0, columnCount - 1);
+
             for (int r = startRow; r < rowCount; r++)
             {
-                for (int c = 0; c < columnCount; c++)
+                for (int c = minCol; c <= maxCol; c++)
                 {
                     if (cells[r, c] == null)
                         continue;
@@ -563,17 +550,28 @@ namespace HexBubble
 
         private bool CanExecutePendingForwardShift()
         {
-            if (detachManager == null)
-                detachManager = FindObjectOfType<BallDetachManager>();
+            if (isShifting)
+                return false;
 
             if (launcher == null)
                 launcher = FindObjectOfType<BallLauncher>();
 
-            if (detachManager != null && detachManager.HasActiveFalls)
-                return false;
-
+            // 条件 1：有发射球在飞时，不前移
             if (launcher != null && launcher.IsProjectileInFlight)
                 return false;
+
+            if (detachManager == null)
+                detachManager = FindObjectOfType<BallDetachManager>();
+
+            // 条件 2：等所有掉落球都落到「发射点上方 shiftTriggerAboveLauncher」这条线以下再前移
+            if (detachManager != null && detachManager.HasActiveFalls)
+            {
+                float launcherY = launcher != null ? launcher.transform.position.y : 0f;
+                float triggerY = launcherY + shiftTriggerAboveLauncher;
+
+                if (!detachManager.AreAllFallingBallsBelowY(triggerY))
+                    return false;
+            }
 
             return true;
         }
@@ -721,12 +719,12 @@ namespace HexBubble
                 }
             }
         }
+
         /// <summary>
         /// 清理当前球阵中的所有球。
         /// </summary>
         public void ClearBalls(BallPool pool)
         {
-            // 停止正在执行的球阵移动动画
             StopAllCoroutines();
 
             BallImpactFeedback.TryGet()?.ClearAll();
@@ -758,7 +756,6 @@ namespace HexBubble
             isShifting = false;
             pendingForwardShift = false;
 
-            // 恢复球阵初始位置
             if (layout != null)
             {
                 layout.ResetShift();
@@ -767,5 +764,6 @@ namespace HexBubble
 
             Debug.Log("[BallGrid] 球阵清理完成");
         }
+
     }
 }
