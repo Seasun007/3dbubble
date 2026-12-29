@@ -15,7 +15,7 @@ MonoBehaviour:
   ProjectConf:
     projectName: SimpleFramework
     Appid: wx30983c68e914ef20
-    CDN: https://wonderful-cockroach-d1b6cc9bbccf.storage.tcloudbase.com/minigame/xxasj/v1_0/webgl
+    CDN: https://wonderful-cockroach-d1b6cc9bbccf.storage.tcloudbase.com/minigame/xxasj/v1_1/webgl
     assetLoadType: 0
     compressDataPackage: 1
     VideoUrl: 

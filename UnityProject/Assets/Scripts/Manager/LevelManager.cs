@@ -297,10 +297,10 @@ namespace HexBubble
                 hasCachedBaseLocalOrigin = true;
             }
 
-            // 短关卡自动前移对齐到基准前排射击线，保证 18/24/28/32/53 行关卡的前排距离完全一致
+            // 无论短关卡还是长关卡，均统一将最前排对齐到基准前排射击线（正值下移、负值上移），确保所有关卡前排高度完全一致
             int alignForwardRows = referenceFrontRowCount - data.height;
             Vector3 alignedOrigin = cachedBaseLocalOrigin;
-            if (alignForwardRows > 0)
+            if (alignForwardRows != 0)
                 alignedOrigin.y -= alignForwardRows * layout.VerticalSpacing;
 
             layout.SetLocalOrigin(alignedOrigin);

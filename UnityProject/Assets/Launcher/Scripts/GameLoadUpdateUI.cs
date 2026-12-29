@@ -14,13 +14,33 @@ namespace Launcher
 		private Slider _sliderPro;
 		private Text _textPercent;
 		private Text _textTips;
+		private RawImage _bgRawImage;
 
 		protected override void ScriptGenerator()
 		{
 			_sliderPro = FindChildComponent<Slider>("m_sliderPro");
 			_textPercent = FindChildComponent<Text>("m_sliderPro/m_textPercent");
 			_textTips = FindChildComponent<Text>("m_textTips");
-			
+			_bgRawImage = FindChildComponent<RawImage>("Bg");
+			ApplyBackgroundAspectFit();
+		}
+
+		private void ApplyBackgroundAspectFit()
+		{
+			if (_bgRawImage == null || _bgRawImage.texture == null)
+				return;
+
+			int w = _bgRawImage.texture.width;
+			int h = _bgRawImage.texture.height;
+			if (w <= 0 || h <= 0)
+				return;
+
+			AspectRatioFitter fitter = _bgRawImage.GetComponent<AspectRatioFitter>();
+			if (fitter == null)
+				fitter = _bgRawImage.gameObject.AddComponent<AspectRatioFitter>();
+
+			fitter.aspectMode = AspectRatioFitter.AspectMode.EnvelopeParent;
+			fitter.aspectRatio = (float)w / h;
 		}
 
         #endregion

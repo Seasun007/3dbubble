@@ -68,10 +68,10 @@ MonoBehaviour:
       GameId: XXASJ
       EnableAutoLogin: 0
       OpenIdServerUrl: 
-      VideoAdId: 
+      VideoAdId: adunit-a4dfef55b731a660
       InterstitialAdId: 
-      ShareTitle: 
-      ShareImageUrl: 
+      ShareTitle: "\u8FD9\u5173\u592A\u4E0A\u5934\u4E86\uFF0C\u5FEB\u6765\u5E2E\u6211\u8FC7\u4E00\u5173\uFF01"
+      ShareImageUrl: https://wonderful-cockroach-d1b6cc9bbccf.storage.tcloudbase.com/minigame/xxasj/ShareCard_500x400.jpg
       EnableDnSdkReport: 0
       UserActionSetId: 
       SecretKey: 

@@ -84,14 +84,17 @@ namespace GameLogic
 			}
 
 			if (_textShareBtn != null)
-				_textShareBtn.text = claimed ? "今日已领取" : "立即分享领奖";
+				_textShareBtn.text = claimed ? "继续分享给好友" : "立即分享领奖";
 
 			if (_btnShare != null)
-				_btnShare.interactable = !claimed;
+				_btnShare.interactable = true;
 		}
 
 		private void GrantShareReward()
 		{
+			if (HasClaimedToday())
+				return;
+
 			string today = DateTime.Now.ToString("yyyy-MM-dd");
 			PlayerPrefs.SetString(PrefsLastShareDateKey, today);
 			PlayerPrefs.Save();
@@ -116,21 +119,21 @@ namespace GameLogic
 
 		private void OnClickShareBtn()
 		{
-			if (HasClaimedToday())
-				return;
+			bool alreadyClaimed = HasClaimedToday();
 
 			if (ShareHandler != null)
 			{
 				ShareHandler.Invoke(success =>
 				{
-					if (success)
+					if (success && !alreadyClaimed)
 						GrantShareReward();
 				});
 				return;
 			}
 
 			// 本地未接分享 SDK 时直接发放奖励方便测试
-			GrantShareReward();
+			if (!alreadyClaimed)
+				GrantShareReward();
 		}
 
 		#endregion

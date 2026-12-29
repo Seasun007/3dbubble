@@ -21,6 +21,11 @@ namespace HexBubble
         [SerializeField] private float maxAimAngle = 60f;
 
         private bool aiming;
+        // 间隙快速点击时的预输入缓冲：松手时若 CanShoot 暂未解锁，记录瞄准方向并在解锁瞬间自动补发
+        private bool hasQueuedShot;
+        private Vector2 queuedShotDirection;
+        private float queuedShotExpireTime;
+        private const float QueuedShotWindowSeconds = 1.2f;
         private int activeFingerId = -1;
         private Vector2 currentDirection;
 
@@ -58,13 +63,30 @@ namespace HexBubble
         {
             if (!IsGameplayInputAllowed())
             {
-                if (aiming || isClickingBall)
+                if (aiming || hasQueuedShot || isClickingBall)
                 {
                     CancelAim();
+                    hasQueuedShot = false;
                     isClickingBall = false;
                     activeFingerId = -1;
                 }
                 return;
+            }
+
+            // 若有间隙预点击缓冲的发射指令，一旦发射器解锁立即自动发射
+            if (hasQueuedShot && !aiming)
+            {
+                if (Time.unscaledTime > queuedShotExpireTime || launcher == null || !launcher.HasAmmo)
+                {
+                    hasQueuedShot = false;
+                }
+                else if (launcher.CanShoot)
+                {
+                    Vector2 dir = queuedShotDirection;
+                    hasQueuedShot = false;
+                    if (dir.sqrMagnitude > 0.0001f)
+                        launcher.TryShoot(0, dir);
+                }
             }
 
             if (Input.touchCount > 0)
@@ -158,9 +180,10 @@ namespace HexBubble
             if (pointerPoint.y < muzzlePoint.y)
                 return;
 
-            // 3. 开始瞄准
-            if (launcher.CanShoot)
+            // 3. 只要还有剩余球数，间隙按下也立刻弹出瞄准线（0 延迟反馈）；若松手时仍未解锁则由预输入缓冲自动补发
+            if (launcher != null && launcher.HasAmmo)
             {
+                hasQueuedShot = false;
                 aiming = true;
                 currentDirection = Vector2.zero;
 
@@ -193,7 +216,7 @@ namespace HexBubble
                 return;
             }
 
-            // 如果瞄准仍然有效，松手发射
+            // 如果瞄准仍然有效，松手立即发射；若仍在发射间隙中，写入预输入缓冲，解锁瞬间自动发射
             if (aiming)
             {
                 aiming = false;
@@ -203,7 +226,16 @@ namespace HexBubble
 
                 if (currentDirection.sqrMagnitude > 0.0001f)
                 {
-                    launcher.TryShoot(0, currentDirection);
+                    if (launcher != null && launcher.CanShoot)
+                    {
+                        launcher.TryShoot(0, currentDirection);
+                    }
+                    else if (launcher != null && launcher.HasAmmo)
+                    {
+                        hasQueuedShot = true;
+                        queuedShotDirection = currentDirection;
+                        queuedShotExpireTime = Time.unscaledTime + QueuedShotWindowSeconds;
+                    }
                 }
             }
 
@@ -265,6 +297,7 @@ namespace HexBubble
         private void CancelAim()
         {
             aiming = false;
+            hasQueuedShot = false;
             currentDirection = Vector2.zero;
 
             if (predictor != null)

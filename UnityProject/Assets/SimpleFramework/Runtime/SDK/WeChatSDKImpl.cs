@@ -72,16 +72,24 @@ namespace SimpleFramework
                     _videoAd.OnError(OnVideoAdError);
                 }
 
-                if (!string.IsNullOrEmpty(_config.ShareImageUrl))
+                // 始终开启右上角「转发给朋友 / 分享到朋友圈」菜单（不依赖 ShareImageUrl 是否已填）
+                WX.ShowShareMenu(new ShowShareMenuOption
                 {
-                    WX.OnShareAppMessage(new WXShareAppMessageParam
-                    {
-                        title = _config.ShareTitle,
-                        imageUrl = _config.ShareImageUrl
-                    }, _ => GameModule.Analytics.LogShare("APP_MESSAGE"));
+                    withShareTicket = false,
+                    menus = new[] { "shareAppMessage", "shareTimeline" }
+                });
 
-                    WX.OnShareTimeline(_ => GameModule.Analytics.LogShare("TIME_LINE"));
-                }
+                string shareTitle = string.IsNullOrEmpty(_config.ShareTitle)
+                    ? "这关太上头了，快来帮我过一关！"
+                    : _config.ShareTitle;
+
+                WX.OnShareAppMessage(new WXShareAppMessageParam
+                {
+                    title = shareTitle,
+                    imageUrl = _config.ShareImageUrl ?? string.Empty
+                }, _ => GameModule.Analytics.LogShare("APP_MESSAGE"));
+
+                WX.OnShareTimeline(_ => GameModule.Analytics.LogShare("TIME_LINE"));
 
                 WX.OnAddToFavorites(_ => GameModule.Analytics.LogAddToWishlist("favorites"));
 
